@@ -25,7 +25,11 @@ def letter_of(exp, choices):
     return s.upper()
 
 def grade_mcq(ans, r):
-    m = re.search(r"\b([A-D])\b", ans)
+    s = ans.strip()
+    m = re.match(r"^\(?([A-D])(?:[.):]|\s*$)", s)
+    if not m:
+        lines = [l.strip() for l in s.splitlines() if l.strip()]
+        m = re.fullmatch(r"\(?([A-D])\)?[.)]?", lines[-1]) if lines else None
     return bool(m) and m.group(1) == letter_of(r["expected_answer"], r.get("choices"))
 
 def last_num(s):
@@ -57,7 +61,7 @@ for p in preds:
     r = ev[p["id"]]
     t = r["answer_type"]
     if t == "multiple_choice":
-        ok = grade_mcq(p["answer"], r)
+        ok = grade_mcq(p["answer"], r) and p.get("finish_reason") != "MAX_TOKENS"
     elif t == "numeric":
         ok = grade_num(p["answer"], r)
     elif t == "code":

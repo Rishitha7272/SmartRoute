@@ -27,7 +27,7 @@ def ask_large(prompt, system="Answer concisely and accurately."):
         start = time.time()
         _last_call = start
         r = requests.post(URL, headers={"x-goog-api-key": API_KEY}, json=body, timeout=60)
-        if r.status_code == 429:  # rate limited: wait and retry
+        if r.status_code in (429, 500, 502, 503, 504):  # rate limit or server busy: wait and retry
             time.sleep(30)
             continue
         if not r.ok:
