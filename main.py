@@ -2,11 +2,13 @@ import time
 import requests
 from fastapi import FastAPI
 from pydantic import BaseModel
+import semcache
 
 import cache
 from large import ask_large
 
 app = FastAPI()
+semcache.ensure_index()
 OLLAMA = "http://localhost:11434/api/generate"
 SYSTEM = "Answer concisely and accurately."
 
@@ -61,6 +63,25 @@ def chat(q: Query):
             "saved_cost_usd": hit["cost_usd"],
         }
 
+    sh = None
+    try:
+        sh = semcache.get(q.prompt, tier)
+    except Exception as e:
+        print("semcache.get error:", e)
+    if sh:
+        value, sim, matched = sh
+        return {
+            **value,
+            "cache": "semantic_hit",
+            "similarity": round(sim, 3),
+            "matched_prompt": matched,
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "latency_s": round(time.time() - start, 3),
+            "cost_usd": 0.0,
+            "saved_cost_usd": value["cost_usd"],
+        }
+
     res = ask_large(q.prompt, SYSTEM) if tier == "large" else ask_small(q.prompt)
     p_in, p_out = PRICES[tier]
     cost = (res["tokens_in"] * p_in + res["tokens_out"] * p_out) / 1_000_000
@@ -76,6 +97,10 @@ def chat(q: Query):
             cache.put(q.prompt, tier, out)
         except Exception:
             pass
+        try:
+            semcache.put(q.prompt, tier, out)
+        except Exception as e:
+            print("semcache.put error:", e)
     return {
         **out,
         "cache": "miss",
