@@ -168,6 +168,7 @@ import uuid
 from typing import Any
 
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 
 class OAIMessage(BaseModel):
@@ -243,3 +244,6 @@ def chat_completions(req: OAIRequest):
 @app.get("/")
 def index():
     return FileResponse("static/index.html")
+
+
+app.mount("/static", StaticFiles(directory="static"), name="static")

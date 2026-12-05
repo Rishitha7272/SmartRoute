@@ -212,6 +212,68 @@
       border-color: #556280;
     }
 
+    .magnetic-btn {
+      will-change: transform;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    @property --edge-angle {
+      syntax: "<angle>";
+      initial-value: 0deg;
+      inherits: false;
+    }
+
+    .btn-edge-glow {
+      position: relative;
+      z-index: 0;
+      border-color: rgba(164, 84, 41, 0.75);
+      box-shadow: 0 0 18px rgba(164, 84, 41, 0.42), inset 0 0 10px rgba(164, 84, 41, 0.18);
+    }
+
+    .btn-edge-glow::before {
+      content: "";
+      position: absolute;
+      inset: -2px;
+      z-index: -2;
+      border-radius: 10px;
+      background: conic-gradient(
+        from var(--edge-angle),
+        transparent 0deg,
+        transparent 210deg,
+        #A45429 265deg,
+        #D78E4A 310deg,
+        #F6C362 335deg,
+        #A45429 360deg
+      );
+      animation: edge-glow-spin 3.2s linear infinite;
+    }
+
+    .btn-edge-glow::after {
+      content: "";
+      position: absolute;
+      inset: 1px;
+      z-index: -1;
+      border-radius: 7px;
+      background: var(--bg-card);
+      transition: background-color 0.15s ease;
+    }
+
+    .btn-edge-glow:hover::after {
+      background: var(--bg-subtle);
+    }
+
+    @keyframes edge-glow-spin {
+      to {
+        --edge-angle: 360deg;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .btn-edge-glow::before {
+        animation: none;
+      }
+    }
+
     .btn-ghost {
       background: transparent;
       color: var(--text-muted);
@@ -809,7 +871,7 @@
         </ul>
       </nav>
 
-      <button type="button" id="nav-help-btn" class="btn-ghost">Help</button>
+      <button type="button" id="nav-help-btn" class="btn-ghost magnetic-btn">Help</button>
     </div>
   </header>
 
@@ -828,8 +890,8 @@
           <span id="typewriter-text">Cost-aware LLM gateway with exact &amp; semantic caching.</span><span class="typewriter-cursor" aria-hidden="true"></span>
         </p>
         <div class="hero-actions">
-          <button type="button" id="hero-help-btn" class="btn-primary">Help</button>
-          <a href="#playground" class="btn-link btn-secondary">Open Playground</a>
+          <button type="button" id="hero-help-btn" class="btn-primary magnetic-btn">Help</button>
+          <a href="#playground" class="btn-link btn-secondary btn-edge-glow">Open Playground</a>
         </div>
       </div>
     </div>
@@ -1016,8 +1078,8 @@
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
       const voiceAudio = document.getElementById("globe-voice");
-      // Placeholder for hover voice audio (e.g., "/static/voice.mp3")
-      const VOICE_AUDIO_SRC = "";
+      // Hover voice audio
+      const VOICE_AUDIO_SRC = "/static/voice.mp3";
       if (voiceAudio && VOICE_AUDIO_SRC) {
         voiceAudio.src = VOICE_AUDIO_SRC;
       }
@@ -1076,24 +1138,35 @@
       let pointerY = 0;
       let audioUnlocked = false;
 
-      function unlockAudio() {
+      function unlockAudio(e) {
         if (audioUnlocked || !voiceAudio || !VOICE_AUDIO_SRC) return;
-        audioUnlocked = true;
+        // If the click was directly on the globe, playHoverVoice() handles it—don't pause it
+        if (e && e.target === canvas) {
+          audioUnlocked = true;
+          return;
+        }
         const p = voiceAudio.play();
         if (p && typeof p.then === "function") {
           p.then(() => {
+            audioUnlocked = true;
             voiceAudio.pause();
             voiceAudio.currentTime = 0;
           }).catch(() => {});
         }
       }
 
-      window.addEventListener("pointerdown", unlockAudio, { once: true });
+      window.addEventListener("pointerdown", unlockAudio, { capture: false });
 
       function playHoverVoice() {
         if (!voiceAudio || !VOICE_AUDIO_SRC) return;
+        if (!voiceAudio.paused && !voiceAudio.ended) return;
         voiceAudio.currentTime = 0;
-        voiceAudio.play().catch(() => {});
+        const p = voiceAudio.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            audioUnlocked = true;
+          }).catch(() => {});
+        }
       }
 
       function resize() {
@@ -1354,8 +1427,58 @@
     })();
 
     // -------------------------------------------------------------------------
-    // 3. Help Modal Dialog
+    // 3. Magnetic Help Buttons & Help Modal Dialog
     // -------------------------------------------------------------------------
+    (function initMagneticButtons() {
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+      const buttons = document.querySelectorAll(".magnetic-btn");
+      buttons.forEach((btn) => {
+        let targetX = 0;
+        let targetY = 0;
+        let currentX = 0;
+        let currentY = 0;
+        let rafId = null;
+
+        function animate() {
+          currentX += (targetX - currentX) * 0.18;
+          currentY += (targetY - currentY) * 0.18;
+          btn.style.transform = `translate3d(${currentX.toFixed(2)}px, ${currentY.toFixed(2)}px, 0)`;
+
+          if (Math.abs(targetX - currentX) > 0.05 || Math.abs(targetY - currentY) > 0.05) {
+            rafId = requestAnimationFrame(animate);
+          } else {
+            currentX = targetX;
+            currentY = targetY;
+            btn.style.transform = targetX === 0 && targetY === 0
+              ? ""
+              : `translate3d(${currentX.toFixed(2)}px, ${currentY.toFixed(2)}px, 0)`;
+            rafId = null;
+          }
+        }
+
+        function startLoop() {
+          if (rafId === null) {
+            rafId = requestAnimationFrame(animate);
+          }
+        }
+
+        btn.addEventListener("pointermove", (e) => {
+          const rect = btn.getBoundingClientRect();
+          const cx = rect.left + rect.width / 2;
+          const cy = rect.top + rect.height / 2;
+          targetX = (e.clientX - cx) * 0.35;
+          targetY = (e.clientY - cy) * 0.35;
+          startLoop();
+        });
+
+        btn.addEventListener("pointerleave", () => {
+          targetX = 0;
+          targetY = 0;
+          startLoop();
+        });
+      });
+    })();
+
     const helpDialog = document.getElementById("help-dialog");
     const heroHelpBtn = document.getElementById("hero-help-btn");
     const navHelpBtn = document.getElementById("nav-help-btn");
