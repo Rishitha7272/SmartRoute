@@ -313,7 +313,7 @@ One command starts the gateway, Redis (with vector search), Prometheus and Grafa
 **Prerequisites:** [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Ollama](https://ollama.com) (the small model runs on your machine, outside Docker), and a free [Gemini API key](https://aistudio.google.com/apikey).
 
 ```bash
-git clone https://github.com/<your-username>/SmartRoute.git
+git clone https://github.com/Rishitha7272/SmartRoute.git
 cd SmartRoute
 
 ollama pull qwen3:1.7b                              # keep Ollama running
@@ -355,7 +355,7 @@ The two environment variables `REDIS_HOST` (default `localhost`) and `OLLAMA_URL
 **Prerequisites:** Python 3.11, Ollama, Redis **8 or newer**, a Gemini API key.
 
 ```bash
-git clone https://github.com/<your-username>/SmartRoute.git
+git clone https://github.com/Rishitha7272/SmartRoute.git
 cd SmartRoute
 python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
