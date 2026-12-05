@@ -14,7 +14,7 @@ for l in open(f"files/preds_{which}.jsonl"):
         p = json.loads(l)
         preds[p["id"]] = p
 
-todo = [r for r in ev if r["split"] == "tune" and graded.get(r["id"], {}).get("correct") is None]
+todo = [r for r in ev if r["split"] == (sys.argv[2] if len(sys.argv) > 2 else "tune") and graded.get(r["id"], {}).get("correct") is None]
 out_file = f"files/judged_{which}.jsonl"
 done = set()
 try:
