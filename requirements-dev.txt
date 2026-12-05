@@ -1,0 +1,9 @@
+fastapi
+pydantic
+prometheus-client
+requests
+python-dotenv
+redis
+numpy
+httpx
+pytest
