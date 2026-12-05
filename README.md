@@ -107,7 +107,7 @@ flowchart TD
 
 ### Observability
 
-The gateway publishes counters and a histogram at `/metrics` with only low-cardinality labels (`route` = small/large, `cache` = miss/hit/semantic_hit). Prometheus scrapes every 5 s; Grafana shows:
+The gateway publishes counters and a histogram at `/metrics` with only low-cardinality labels (`route` = small/large, `cache` = miss/hit/semantic_hit). Prometheus scrapes every 5 s; Grafana (auto-provisioned in the Docker setup) shows:
 
 | Panel | Meaning |
 |---|---|
@@ -127,7 +127,7 @@ The gateway publishes counters and a histogram at `/metrics` with only low-cardi
 
 ## Models, hardware and cost model
 
-- **Hardware:** MacBook Air M4, 8 GB RAM. This limited the local model to roughly 1–2B parameters.
+- **Hardware:** MacBook Air (Apple Silicon), 16 GB RAM, running everything (gateway, Redis, Prometheus, Grafana and the local model) on one laptop.
 - **Small model:** Qwen3-1.7B through Ollama (`think: false`, temperature 0, 400 max tokens). A Qwen3-4B was tried and dropped because it ignored `think: false` and produced very long reasoning (4,202 tokens for a trivial coding question).
 - **Large model:** Gemini 3.5 Flash-Lite through the free tier (5 requests/minute, so calls are paced 12.5 s apart with retries).
 - **Cost model (simulated):** the small local model counts as **$0 cash** (electricity and hardware are not counted). The large model is priced at Gemini 3.5 Flash-Lite's list price, **$0.30 per 1M input tokens and $2.50 per 1M output tokens** (output includes thinking tokens). Because the project runs on the free tier, no money was actually spent; the dollar figures show what the same traffic would cost on a paid plan.
@@ -306,7 +306,53 @@ All of the router's cost saving *and* all of its accuracy loss come from math, t
 
 ## Quickstart
 
-**Prerequisites:** Python 3.11, [Ollama](https://ollama.com), Redis **8 or newer** (it includes the query engine with vector search), a free [Gemini API key](https://aistudio.google.com/apikey).
+### Option A: Docker (recommended)
+
+One command starts the gateway, Redis (with vector search), Prometheus and Grafana, already wired together. The Grafana dashboard and Prometheus data source are provisioned automatically, so there is nothing to import by hand.
+
+**Prerequisites:** [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Ollama](https://ollama.com) (the small model runs on your machine, outside Docker), and a free [Gemini API key](https://aistudio.google.com/apikey).
+
+```bash
+git clone https://github.com/<your-username>/SmartRoute.git
+cd SmartRoute
+
+ollama pull qwen3:1.7b                              # keep Ollama running
+printf 'GEMINI_API_KEY=your-key-here\n' > .env      # never commit this file
+
+docker compose up --build
+```
+
+The first build takes several minutes (it downloads PyTorch and both embedding models into the image); later starts take seconds. Use `docker compose up -d` to run in the background and `docker compose down` to stop.
+
+| Service | URL |
+|---|---|
+| Gateway (`POST /chat`) | http://localhost:3000 |
+| Prometheus (check **Status → Targets**) | http://localhost:9090 |
+| Grafana dashboard (`admin` / `admin`) | http://localhost:3001 |
+
+Send a request:
+
+```bash
+curl -s localhost:3000/chat -H 'content-type: application/json' \
+  -d '{"prompt":"Why is the sky blue?","tier":"auto"}'
+```
+
+`tier` is `auto` (the router decides), `small`, or `large`. The response includes `route`, `cache` (`miss`, `hit` or `semantic_hit`), `latency_s`, `cost_usd`, `saved_cost_usd` and token counts. Send the same or a reworded question again to see a cache hit, then run `python3 traffic.py` (19 scripted requests) and watch the dashboard fill in.
+
+How the containers fit together:
+
+| Container | Image | Notes |
+|---|---|---|
+| `gateway` | built from `Dockerfile` | reads `.env`; reaches Redis at `redis:6379` and Ollama at `host.docker.internal:11434` |
+| `redis` | `redis:8` | Redis 8 includes the query engine used for vector search |
+| `prometheus` | `prom/prometheus` | scrapes `gateway:3000/metrics/` every 5 s (`monitoring/prometheus.docker.yml`) |
+| `grafana` | `grafana/grafana` | provisioned from `monitoring/grafana/provisioning/` and `monitoring/grafana_dashboard.docker.json`; anonymous viewing and embedding are enabled for local use |
+
+The two environment variables `REDIS_HOST` (default `localhost`) and `OLLAMA_URL` (default `http://localhost:11434`) are how the same code runs both inside and outside Docker.
+
+### Option B: run without Docker
+
+**Prerequisites:** Python 3.11, Ollama, Redis **8 or newer**, a Gemini API key.
 
 ```bash
 git clone https://github.com/<your-username>/SmartRoute.git
@@ -322,16 +368,7 @@ printf 'GEMINI_API_KEY=your-key-here\n' > .env   # never commit this file
 uvicorn main:app --port 3000              # first start downloads the embedding models
 ```
 
-Send a request:
-
-```bash
-curl -s localhost:3000/chat -H 'content-type: application/json' \
-  -d '{"prompt":"Why is the sky blue?","tier":"auto"}'
-```
-
-`tier` is `auto` (the router decides), `small`, or `large`. The response includes `route`, `cache` (`miss`, `hit` or `semantic_hit`), `latency_s`, `cost_usd`, `saved_cost_usd` and token counts. Send the same or a reworded question again to see a cache hit.
-
-**Dashboard (optional):**
+Optional dashboard without Docker:
 
 ```bash
 brew install prometheus grafana
@@ -339,7 +376,7 @@ prometheus --config.file=monitoring/prometheus.yml --storage.tsdb.path=monitorin
 GF_SERVER_HTTP_PORT=3001 grafana server --homepath "$(brew --prefix grafana)/share/grafana"  # terminal 3
 ```
 
-Open http://localhost:3001, log in (`admin` / `admin` the first time), add a Prometheus data source at `http://localhost:9090`, then **Dashboards → New → Import** and upload `monitoring/grafana_dashboard.json`. (Grafana uses port 3001 because the gateway uses 3000.) `python3 traffic.py` generates demo traffic.
+Open http://localhost:3001, log in (`admin` / `admin`), add a Prometheus data source at `http://localhost:9090`, then **Dashboards → New → Import** and upload `monitoring/grafana_dashboard.json`.
 
 ---
 
@@ -351,7 +388,10 @@ large.py                   Gemini client with pacing and retries
 cache.py                   exact-match cache (Redis)
 semcache.py                semantic cache: vector index, guard, cross-encoder verification
 router.py                  rule router
-monitoring/                prometheus.yml, grafana_dashboard.json
+Dockerfile                 gateway image (Python 3.11, dependencies, both models baked in)
+docker-compose.yml         gateway + Redis 8 + Prometheus + Grafana
+monitoring/                prometheus.yml (local), prometheus.docker.yml, grafana_dashboard.json,
+                           grafana_dashboard.docker.json, grafana/provisioning/ (data source, dashboard loader)
 files/eval_final.jsonl     the 180-question benchmark
 run_baseline.py grade.py judge.py overlap.py      baselines, grading, LLM judge
 router_eval.py router_score.py final_benchmark.py routing evaluation
@@ -368,7 +408,9 @@ Large result files (`files/preds_*`, `graded_*`, `judged_*`, `train*`) are not c
 
 ## Reproducing the results
 
-Scripts expect the repository root as the working directory and the gateway running on port 3000 (start it **without** `--reload` during benchmarks, so saving a file cannot restart it mid-run).
+Scripts expect the repository root as the working directory and the gateway running on port 3000 (with Docker this is the default; without Docker, start it **without** `--reload` during benchmarks, so saving a file cannot restart it mid-run).
+
+Some scripts (`entity_test.py`, `verify_experiment.py`) talk to Redis directly from your machine. With Docker, publish Redis's port by adding `ports: ["6379:6379"]` to the `redis` service in `docker-compose.yml` (stop any local Redis first). Run the experiment scripts in a virtualenv with `pip install -r requirements-experiments.txt`. Where a command below says `redis-cli FLUSHALL`, use `docker compose exec redis redis-cli FLUSHALL` when running in Docker.
 
 ```bash
 python3 run_baseline.py small && python3 run_baseline.py large   # answers for all 180 questions
@@ -403,8 +445,8 @@ The large-model runs use the Gemini free tier (500 requests/day); results are re
 
 ## Future work
 
-- Repeat the router experiments with a **stronger local model (4–8B)**, whose mistakes may be easier to detect; it did not fit comfortably in 8 GB alongside the rest of the stack here.
+- Repeat the router experiments with a **stronger local model (4–8B)**, whose mistakes may be easier to detect. A Qwen3-4B was tried early and dropped (it ignored `think: false`), so this needs a model or prompt setup that keeps answers short.
 - Add an **antonym / negation guard** (closest–farthest, first–last, more–less) and spelled-out numbers, and re-measure on a fresh pair set.
 - Collect a larger, more varied benchmark, ideally with real traffic, and run the routed system end to end through the live gateway.
 - Validate the LLM judge against a second judge model or human labels.
-- OpenAI-compatible endpoint (`/v1/chat/completions`), a web interface with the embedded dashboard, and a `docker-compose.yml` for Redis, Prometheus and Grafana.
+- OpenAI-compatible endpoint (`/v1/chat/completions`), a web interface with the embedded dashboard, and running Ollama inside the compose stack as well.

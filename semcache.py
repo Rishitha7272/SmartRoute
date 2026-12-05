@@ -1,9 +1,10 @@
+import os
 import json, math, re, uuid
 import numpy as np
 import redis
 from sentence_transformers import CrossEncoder, SentenceTransformer
 
-rb = redis.Redis(host="localhost", port=6379)  # bytes client (vectors are binary)
+rb = redis.Redis(host=os.getenv("REDIS_HOST", "localhost"), port=6379)  # bytes client (vectors are binary)
 model = SentenceTransformer("all-MiniLM-L6-v2")
 verifier = CrossEncoder("cross-encoder/quora-distilroberta-base")
 

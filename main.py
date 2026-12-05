@@ -1,3 +1,4 @@
+import os
 import time
 import requests
 from fastapi import FastAPI
@@ -13,7 +14,7 @@ app = FastAPI()
 semcache.ensure_index()
 app.mount("/metrics", make_asgi_app())
 
-OLLAMA = "http://localhost:11434/api/generate"
+OLLAMA = os.getenv("OLLAMA_URL", "http://localhost:11434") + "/api/generate"
 SYSTEM = "Answer concisely and accurately."
 
 # USD per 1M tokens (input, output). Large = Gemini 3.5 Flash-Lite list price; small model is local (0 cash).

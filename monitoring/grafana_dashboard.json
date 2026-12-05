@@ -23,7 +23,7 @@
      "fieldConfig": {"defaults": {"unit": "none", "decimals": 0}, "overrides": []},
      "options": {"reduceOptions": {"calcs": ["lastNotNull"]}},
      "targets": [{"refId": "A", "instant": true, "expr": "sum(increase(smartroute_requests_total[$__range]))", "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"}}]},
-    {"id": 4, "type": "stat", "title": "Spend (USD, placeholder prices)",
+    {"id": 4, "type": "stat", "title": "Spend (USD, estimated at list price)",
      "gridPos": {"h": 4, "w": 6, "x": 12, "y": 4},
      "datasource": {"type": "prometheus", "uid": "${DS_PROMETHEUS}"},
      "fieldConfig": {"defaults": {"unit": "currencyUSD", "decimals": 6}, "overrides": []},
