@@ -16,8 +16,8 @@ app.mount("/metrics", make_asgi_app())
 OLLAMA = "http://localhost:11434/api/generate"
 SYSTEM = "Answer concisely and accurately."
 
-# PLACEHOLDER prices in USD per 1M tokens (input, output). Replace with real list prices later.
-PRICES = {"small": (0.0, 0.0), "large": (0.10, 0.40)}
+# USD per 1M tokens (input, output). Large = Gemini 3.5 Flash-Lite list price; small model is local (0 cash).
+PRICES = {"small": (0.0, 0.0), "large": (0.30, 2.50)}
 
 # Prometheus metrics (low-cardinality labels only)
 REQS = Counter("smartroute_requests_total", "Requests", ["route", "cache"])
@@ -28,6 +28,7 @@ TOKENS = Counter("smartroute_tokens_total", "Tokens sent to models", ["route", "
 LATENCY = Histogram("smartroute_latency_seconds", "End-to-end request latency", ["route", "cache"],
                     buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60))
 
+# create every label combination at zero so Prometheus counts the first request too
 for _t in ("small", "large"):
     for _k in ("miss", "hit", "semantic_hit"):
         REQS.labels(_t, _k)
@@ -37,6 +38,7 @@ for _t in ("small", "large"):
     SAVED_LAT.labels(_t)
     TOKENS.labels(_t, "in")
     TOKENS.labels(_t, "out")
+
 
 def record(tier, kind, latency, cost, saved, saved_latency, tin, tout):
     REQS.labels(tier, kind).inc()
@@ -130,7 +132,7 @@ def chat(q: Query):
 
     res = ask_large(q.prompt, SYSTEM) if tier == "large" else ask_small(q.prompt)
     p_in, p_out = PRICES[tier]
-    cost = (res["tokens_in"] * p_in + res["tokens_out"] * p_out) / 1_000_000
+    cost = (res["tokens_in"] * p_in + (res["tokens_out"] + res.get("tokens_thinking", 0)) * p_out) / 1_000_000
     out = {
         "answer": res["answer"],
         "model": res["model"],

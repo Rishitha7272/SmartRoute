@@ -1,14 +1,21 @@
-import json, re, uuid
+import json, math, re, uuid
 import numpy as np
 import redis
-from sentence_transformers import SentenceTransformer
+from sentence_transformers import CrossEncoder, SentenceTransformer
 
 rb = redis.Redis(host="localhost", port=6379)  # bytes client (vectors are binary)
 model = SentenceTransformer("all-MiniLM-L6-v2")
+verifier = CrossEncoder("cross-encoder/quora-distilroberta-base")
 
 INDEX, PREFIX, DIM = "idx:sem", "sem:", 384
-THRESHOLD = 0.85
+THRESHOLD = 0.85          # check 1: embedding similarity
+VERIFY_THRESHOLD = 0.2    # check 3: cross-encoder says "same question"
 TTL_SECONDS = 3600
+
+QWORDS = {"What", "Who", "Whom", "Whose", "Which", "When", "Where", "Why", "How", "Is", "Are", "Was",
+          "Were", "Do", "Does", "Did", "Can", "Could", "Should", "Would", "Will", "Give", "Write",
+          "Explain", "Describe", "Define", "List", "Name", "Tell", "The", "A", "An", "In", "On", "At",
+          "Of", "For", "If", "It", "This", "That"}
 
 
 def ensure_index():
@@ -31,6 +38,29 @@ def embed(prompt):
 
 def numbers(text):
     return sorted(re.findall(r"\d+(?:\.\d+)?", text))
+
+
+def caps(text):  # names, units, Roman numerals: capitalized words that do not just start a sentence
+    out = set()
+    for m in re.finditer(r"[A-Za-z][A-Za-z0-9'\-]*", text):
+        w = m.group()
+        if not w[0].isupper() or w in QWORDS:
+            continue
+        before = text[:m.start()].rstrip()
+        if not before or before[-1] in ".?!:\n":
+            continue
+        out.add(w)
+    return out
+
+
+def guard_ok(a, b):
+    return numbers(a) == numbers(b) and caps(a) == caps(b)
+
+
+def verify_score(a, b):
+    raw = np.array(verifier.predict([(a, b), (b, a)]), dtype=float)  # score both orders
+    p = 1 / (1 + np.exp(-raw)) if (raw.min() < 0 or raw.max() > 1) else raw
+    return float(p.max())
 
 
 def get(prompt, tier):
@@ -62,7 +92,9 @@ def get(prompt, tier):
         cached_prompt = cached_prompt.decode()
     if sim < THRESHOLD:
         return None
-    if numbers(prompt) != numbers(cached_prompt):  # guard: different numbers = miss
+    if not guard_ok(prompt, cached_prompt):  # numbers or names differ: treat as a different question
+        return None
+    if verify_score(prompt, cached_prompt) < VERIFY_THRESHOLD:  # cross-encoder: not the same question
         return None
     return json.loads(fields["value"]), sim, cached_prompt
 
