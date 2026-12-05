@@ -167,7 +167,7 @@ import json
 import uuid
 from typing import Any
 
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 
 class OAIMessage(BaseModel):
@@ -238,3 +238,8 @@ def chat_completions(req: OAIRequest):
         "smartroute": {k: r[k] for k in ("route", "cache", "latency_s", "cost_usd", "saved_cost_usd",
                                          "similarity", "matched_prompt") if k in r},
     })
+
+
+@app.get("/")
+def index():
+    return FileResponse("static/index.html")

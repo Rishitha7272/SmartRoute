@@ -1,0 +1,6 @@
+{
+  "pythonVersion": "3.11",
+  "extraPaths": [
+    "/Users/rishithatedlapalli/.pyenv/versions/3.11.16/lib/python3.11/site-packages"
+  ]
+}

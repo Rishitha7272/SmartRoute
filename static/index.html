@@ -1,0 +1,1559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark">
+  <title>SmartRoute — Cost-Aware LLM Gateway &amp; Live Dashboard</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #080808;
+      --bg-elevated: #0e0e0e;
+      --bg-card: #141414;
+      --bg-subtle: #1a1a1a;
+      --border: #262420;
+      --border-strong: #3d3830;
+      --text: #ECEBE6;
+      --text-muted: #a6a298;
+      --gold: #F6C362;
+      --gold-hover: #FFFF92;
+      --gold-text: #080808;
+      --orange: #D78E4A;
+      --deep-orange: #A45429;
+      --focus-ring: #FFFF92;
+
+      --miss-bg: rgba(239, 68, 68, 0.14);
+      --miss-border: rgba(248, 113, 113, 0.45);
+      --miss-text: #fca5a5;
+
+      --hit-bg: rgba(16, 185, 129, 0.14);
+      --hit-border: rgba(52, 211, 153, 0.45);
+      --hit-text: #6ee7b7;
+
+      --semantic-bg: rgba(59, 130, 246, 0.16);
+      --semantic-border: rgba(96, 165, 250, 0.45);
+      --semantic-text: #93c5fd;
+
+      --small-bg: rgba(168, 85, 247, 0.16);
+      --small-border: rgba(192, 132, 252, 0.4);
+      --small-text: #d8b4fe;
+
+      --large-bg: rgba(245, 158, 11, 0.16);
+      --large-border: rgba(251, 191, 36, 0.45);
+      --large-text: #fcd34d;
+
+      --radius: 12px;
+      --max-w: 1240px;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+    }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
+      color: var(--text);
+      background: var(--bg);
+      min-block-size: 100dvb;
+    }
+
+    .skip-link:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+
+    .skip-link:focus-visible {
+      position: fixed;
+      inset-block-start: 0.75rem;
+      inset-inline-start: 0.75rem;
+      z-index: 200;
+      padding: 0.5rem 0.875rem;
+      background: var(--bg-elevated);
+      color: var(--text);
+      border: 2px solid var(--focus-ring);
+      border-radius: 6px;
+      font-weight: 600;
+      text-decoration: none;
+    }
+
+    :where(a, button, select, textarea, input):focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    /* Header */
+    .site-header {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 50;
+      background: rgba(8, 8, 8, 0.84);
+      backdrop-filter: blur(12px);
+      border-block-end: 1px solid rgba(35, 42, 59, 0.7);
+      padding-block: 0.85rem;
+      padding-inline: 1.5rem;
+    }
+
+    .header-inner {
+      max-inline-size: var(--max-w);
+      margin-inline: auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: safe center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      text-decoration: none;
+    }
+
+    .brand-dot {
+      inline-size: 10px;
+      block-size: 10px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #ffe89e 0%, var(--gold) 65%, #b45309 100%);
+      box-shadow: 0 0 12px rgba(245, 197, 66, 0.7);
+    }
+
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 1.5rem;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .nav-links a {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      transition: color 0.15s ease;
+    }
+
+    .nav-links a:hover {
+      color: var(--text);
+    }
+
+    /* Buttons */
+    button,
+    .btn-link {
+      font: inherit;
+      font-size: 0.9rem;
+      font-weight: 600;
+      border-radius: 8px;
+      min-block-size: 42px;
+      padding: 0.5rem 1rem;
+      cursor: pointer;
+      border: 1px solid transparent;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      text-decoration: none;
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--gold);
+      color: var(--gold-text);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--gold-hover);
+    }
+
+    .btn-secondary {
+      background: var(--bg-card);
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--bg-subtle);
+      border-color: #556280;
+    }
+
+    .btn-ghost {
+      background: transparent;
+      color: var(--text-muted);
+      border-color: var(--border);
+      font-size: 0.78rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      min-block-size: 36px;
+      padding: 0.35rem 0.85rem;
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+
+    /* Section 1: Hero */
+    .hero {
+      position: relative;
+      min-block-size: calc(100dvb - 66px);
+      display: grid;
+      grid-template-rows: 1fr auto auto;
+      align-items: center;
+      padding: 1.5rem 1.5rem 2rem;
+      overflow: clip;
+      background:
+        radial-gradient(circle at 52% 40%, rgba(246, 195, 98, 0.08) 0%, rgba(8, 8, 8, 0) 58%),
+        var(--bg);
+    }
+
+    .hero-canvas-wrap {
+      position: relative;
+      inline-size: 100%;
+      max-inline-size: 560px;
+      aspect-ratio: 1 / 1;
+      margin-inline: auto;
+      display: grid;
+      place-items: center;
+    }
+
+    #ai-globe {
+      inline-size: 100%;
+      block-size: 100%;
+      display: block;
+      cursor: grab;
+    }
+
+    #ai-globe:active {
+      cursor: grabbing;
+    }
+
+    .hero-content {
+      max-inline-size: var(--max-w);
+      inline-size: 100%;
+      margin-inline: auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 1.5rem;
+      padding-block-start: 0.5rem;
+    }
+
+    .hero-copy {
+      max-inline-size: 620px;
+      min-inline-size: 0;
+    }
+
+    .hero-eyebrow {
+      margin: 0 0 0.4rem;
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--gold);
+    }
+
+    .hero-title {
+      margin: 0 0 0.6rem;
+      font-size: clamp(2.25rem, 5vw, 3.5rem);
+      font-weight: 750;
+      letter-spacing: -0.03em;
+      line-height: 1.08;
+      color: var(--text);
+    }
+
+    .typewriter-line {
+      margin: 0 0 1.25rem;
+      min-block-size: 3.1em;
+      font-size: clamp(1rem, 1.8vw, 1.15rem);
+      color: var(--text-muted);
+    }
+
+    .typewriter-cursor {
+      display: inline-block;
+      inline-size: 2px;
+      block-size: 1.1em;
+      background: var(--gold);
+      margin-inline-start: 3px;
+      vertical-align: text-bottom;
+      animation: blink 0.9s steps(1) infinite;
+    }
+
+    @keyframes blink {
+      50% {
+        opacity: 0;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .typewriter-cursor {
+        animation: none;
+      }
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .hero-meta {
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      text-align: end;
+    }
+
+    .hero-meta code {
+      color: var(--text);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      padding: 0.2rem 0.45rem;
+      border-radius: 6px;
+      font-size: 0.8125rem;
+    }
+
+    .scroll-cue {
+      margin-block-start: 1.5rem;
+      text-align: center;
+    }
+
+    .scroll-cue a {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.25rem;
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+
+    .scroll-cue a:hover {
+      color: var(--gold);
+    }
+
+    /* Main Sections Container */
+    .sections-wrap {
+      max-inline-size: var(--max-w);
+      margin-inline: auto;
+      padding: 1rem 1.5rem 4rem;
+      display: flex;
+      flex-direction: column;
+      gap: 3rem;
+    }
+
+    .section-card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.75rem;
+      min-inline-size: 0;
+    }
+
+    .section-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+      margin-block-end: 1.25rem;
+    }
+
+    .section-header h2 {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+
+    .section-tag {
+      font-size: 0.8125rem;
+      color: var(--text-muted);
+    }
+
+    /* Section 2: Prompt & Answer */
+    .chat-form {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+    }
+
+    .controls-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: 0.75rem;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+
+    label {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    select,
+    textarea {
+      font: inherit;
+      font-size: max(1rem, 1em);
+      color: var(--text);
+      background: var(--bg-card);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 0.6rem 0.8rem;
+    }
+
+    select {
+      min-block-size: 44px;
+    }
+
+    textarea {
+      inline-size: 100%;
+      min-block-size: 108px;
+      resize: vertical;
+    }
+
+    textarea:user-invalid {
+      border-color: var(--miss-text);
+    }
+
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-inline-start: auto;
+    }
+
+    .examples {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .examples-label {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--text-muted);
+    }
+
+    .chip {
+      font-size: 0.8125rem;
+      font-weight: 500;
+      min-block-size: 34px;
+      padding: 0.35rem 0.75rem;
+      border-radius: 999px;
+      background: var(--bg-card);
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+
+    .chip:hover:not(:disabled) {
+      background: var(--bg-subtle);
+      border-color: var(--gold);
+    }
+
+    .status-bar {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      margin-block-start: 0.875rem;
+      font-size: 0.875rem;
+      color: var(--text-muted);
+    }
+
+    .status-bar[hidden] {
+      display: none;
+    }
+
+    .spinner {
+      inline-size: 1rem;
+      block-size: 1rem;
+      border: 2px solid var(--border-strong);
+      border-top-color: var(--gold);
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      flex-shrink: 0;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .spinner {
+        animation: none;
+        border-color: var(--gold);
+      }
+    }
+
+    .error-banner {
+      margin-block-start: 0.875rem;
+      padding: 0.75rem 0.9rem;
+      border-radius: 8px;
+      background: var(--miss-bg);
+      border: 1px solid var(--miss-border);
+      color: var(--miss-text);
+      font-size: 0.9rem;
+      font-weight: 500;
+    }
+
+    .error-banner[hidden] {
+      display: none;
+    }
+
+    .result-card {
+      margin-block-start: 1.125rem;
+      padding: 1.125rem;
+      border-radius: var(--radius);
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+
+    .result-answer {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.98rem;
+      color: var(--text);
+    }
+
+    .result-placeholder {
+      color: var(--text-muted);
+      font-style: italic;
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.25rem 0.7rem;
+      border-radius: 999px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+    }
+
+    .badge-route-small {
+      background: var(--small-bg);
+      color: var(--small-text);
+      border-color: var(--small-border);
+    }
+
+    .badge-route-large {
+      background: var(--large-bg);
+      color: var(--large-text);
+      border-color: var(--large-border);
+    }
+
+    .badge-cache-miss {
+      background: var(--miss-bg);
+      color: var(--miss-text);
+      border-color: var(--miss-border);
+    }
+
+    .badge-cache-hit {
+      background: var(--hit-bg);
+      color: var(--hit-text);
+      border-color: var(--hit-border);
+    }
+
+    .badge-cache-semantic_hit {
+      background: var(--semantic-bg);
+      color: var(--semantic-text);
+      border-color: var(--semantic-border);
+    }
+
+    .metrics-line {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem 1rem;
+      font-size: 0.825rem;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .semantic-match {
+      margin: 0;
+      font-size: 0.825rem;
+      color: var(--semantic-text);
+      background: var(--semantic-bg);
+      border: 1px solid var(--semantic-border);
+      border-radius: 8px;
+      padding: 0.5rem 0.75rem;
+      word-break: break-word;
+    }
+
+    .semantic-match[hidden] {
+      display: none;
+    }
+
+    .history-section {
+      margin-block-start: 1.25rem;
+      border-block-start: 1px solid var(--border);
+      padding-block-start: 1rem;
+    }
+
+    .history-heading {
+      margin: 0 0 0.6rem;
+      font-size: 0.875rem;
+      font-weight: 650;
+      color: var(--text-muted);
+    }
+
+    .history-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.45rem;
+      max-block-size: 220px;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+    }
+
+    .history-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      padding: 0.5rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg-card);
+      font-size: 0.825rem;
+    }
+
+    .history-prompt {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-inline-size: 0;
+      flex: 1 1 auto;
+    }
+
+    .history-meta {
+      flex-shrink: 0;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .history-empty {
+      margin: 0;
+      font-size: 0.825rem;
+      color: var(--text-muted);
+    }
+
+    /* Section 3: Live Grafana Dashboard */
+    .dashboard-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+    }
+
+    @media (max-width: 760px) {
+      .dashboard-grid {
+        grid-template-columns: minmax(0, 1fr);
+      }
+    }
+
+    .iframe-card {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: clip;
+      background: var(--bg-card);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .iframe-card-label {
+      padding: 0.5rem 0.8rem;
+      font-size: 0.825rem;
+      font-weight: 600;
+      color: var(--text-muted);
+      border-block-end: 1px solid var(--border);
+      background: var(--bg-subtle);
+    }
+
+    .iframe-card iframe {
+      display: block;
+      inline-size: 100%;
+      block-size: 230px;
+      border: 0;
+      background: var(--bg-card);
+    }
+
+    .dashboard-note {
+      margin: 0.9rem 0 0;
+      font-size: 0.825rem;
+      color: var(--text-muted);
+    }
+
+    /* Help Modal Dialog */
+    dialog {
+      max-inline-size: 560px;
+      inline-size: calc(100% - 2rem);
+      background: var(--bg-elevated);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+      border-radius: 14px;
+      padding: 1.5rem;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+    }
+
+    dialog::backdrop {
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(4px);
+    }
+
+    .dialog-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      margin-block-end: 0.85rem;
+    }
+
+    .dialog-header h2 {
+      margin: 0;
+      font-size: 1.2rem;
+    }
+
+    .dialog-body p,
+    .dialog-body li {
+      font-size: 0.92rem;
+      color: var(--text-muted);
+    }
+
+    .dialog-body strong {
+      color: var(--text);
+    }
+
+    .dialog-body ul {
+      padding-inline-start: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+  </style>
+</head>
+<body>
+  <a href="#playground" class="skip-link">Skip to prompt playground</a>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a href="#top" class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>SmartRoute</span>
+      </a>
+
+      <nav aria-label="Primary">
+        <ul class="nav-links">
+          <li><a href="#playground">Playground</a></li>
+          <li><a href="#dashboard">Live Dashboard</a></li>
+        </ul>
+      </nav>
+
+      <button type="button" id="nav-help-btn" class="btn-ghost">Help</button>
+    </div>
+  </header>
+
+  <section id="top" class="hero" aria-label="SmartRoute overview">
+    <div class="hero-canvas-wrap">
+      <canvas id="ai-globe" aria-label="Interactive 3D particle AI globe"></canvas>
+      <!-- Voice placeholder: set VOICE_AUDIO_SRC in script below when audio file is ready -->
+      <audio id="globe-voice" preload="auto"></audio>
+    </div>
+
+    <div class="hero-content">
+      <div class="hero-copy">
+        <p class="hero-eyebrow">LLM Gateway · Redis Vector Cache · Rule Router</p>
+        <h1 class="hero-title">SmartRoute</h1>
+        <p class="typewriter-line" aria-live="off">
+          <span id="typewriter-text">Cost-aware LLM gateway with exact &amp; semantic caching.</span><span class="typewriter-cursor" aria-hidden="true"></span>
+        </p>
+        <div class="hero-actions">
+          <button type="button" id="hero-help-btn" class="btn-primary">Help</button>
+          <a href="#playground" class="btn-link btn-secondary">Open Playground</a>
+        </div>
+      </div>
+    </div>
+
+    <div class="scroll-cue">
+      <a href="#playground">
+        <span>Scroll to Playground</span>
+        <span aria-hidden="true">&#8595;</span>
+      </a>
+    </div>
+  </section>
+
+  <main class="sections-wrap">
+    <!-- Section 2: Prompt & Answer -->
+    <section id="playground" class="section-card" aria-labelledby="chat-heading">
+      <div class="section-header">
+        <h2 id="chat-heading">Prompt &amp; Answer</h2>
+        <span class="section-tag">Interactive gateway</span>
+      </div>
+
+      <form id="chat-form" class="chat-form" aria-labelledby="chat-heading">
+        <div class="controls-row">
+          <div class="field">
+            <label for="tier">Tier</label>
+            <select id="tier" name="tier">
+              <option value="auto" selected>auto (rule router)</option>
+              <option value="small">small (Qwen3-1.7B)</option>
+              <option value="large">large (Gemini 3.5 Flash-Lite)</option>
+            </select>
+          </div>
+
+          <div class="btn-row">
+            <button type="button" id="demo-btn" class="btn-secondary">Run demo</button>
+            <button type="submit" id="send-btn" class="btn-primary">Send</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="prompt">Prompt</label>
+          <textarea
+            id="prompt"
+            name="prompt"
+            required
+            enterkeyhint="send"
+            placeholder="Type a prompt, or click an example below..."
+          ></textarea>
+        </div>
+
+        <div class="examples" aria-label="Example prompts">
+          <span class="examples-label">Examples:</span>
+          <button
+            type="button"
+            class="chip"
+            data-prompt="Why is the sky blue?"
+            data-tier="auto"
+          >General (miss → hit)</button>
+          <button
+            type="button"
+            class="chip"
+            data-prompt="What makes the sky appear blue?"
+            data-tier="auto"
+          >Paraphrase (semantic_hit)</button>
+          <button
+            type="button"
+            class="chip"
+            data-prompt="A shop sells 12 pencils at 5 rupees each. What is the total cost?"
+            data-tier="auto"
+          >Math (route: small)</button>
+        </div>
+      </form>
+
+      <div id="status-bar" class="status-bar" role="status" aria-live="polite" hidden>
+        <span class="spinner" aria-hidden="true"></span>
+        <span id="status-text">Waiting for gateway response...</span>
+      </div>
+
+      <div id="error-banner" class="error-banner" role="alert" hidden></div>
+
+      <article class="result-card" aria-live="polite" aria-label="Latest response">
+        <p id="result-answer" class="result-answer result-placeholder">
+          Answer text appears here after you send a prompt.
+        </p>
+
+        <div id="result-badges" class="badges" hidden>
+          <span id="badge-route" class="badge"></span>
+          <span id="badge-cache" class="badge"></span>
+        </div>
+
+        <div id="result-metrics" class="metrics-line" hidden>
+          <span id="metric-latency"></span>
+          <span id="metric-cost"></span>
+          <span id="metric-saved"></span>
+          <span id="metric-tokens"></span>
+          <span id="metric-similarity"></span>
+        </div>
+
+        <p id="semantic-match" class="semantic-match" hidden></p>
+      </article>
+
+      <div class="history-section">
+        <h3 class="history-heading">Session history (newest first)</h3>
+        <p id="history-empty" class="history-empty">No requests sent yet.</p>
+        <ul id="history-list" class="history-list" role="list" hidden></ul>
+      </div>
+    </section>
+
+    <!-- Section 3: Live Dashboard from Grafana -->
+    <section id="dashboard" class="section-card" aria-labelledby="dashboard-heading">
+      <div class="section-header">
+        <h2 id="dashboard-heading">Live Dashboard</h2>
+        <span class="section-tag">Refreshes every 5 s</span>
+      </div>
+
+      <div class="dashboard-grid">
+        <div class="iframe-card">
+          <div class="iframe-card-label">Cache hit rate</div>
+          <iframe
+            title="Grafana panel: Cache hit rate"
+            src="http://localhost:3001/d-solo/smartroute-gateway/smartroute?orgId=1&panelId=2&refresh=5s&from=now-15m&to=now&theme=dark"
+            loading="lazy"
+          ></iframe>
+        </div>
+
+        <div class="iframe-card">
+          <div class="iframe-card-label">Small vs large</div>
+          <iframe
+            title="Grafana panel: Requests small vs large model"
+            src="http://localhost:3001/d-solo/smartroute-gateway/smartroute?orgId=1&panelId=6&refresh=5s&from=now-15m&to=now&theme=dark"
+            loading="lazy"
+          ></iframe>
+        </div>
+
+        <div class="iframe-card">
+          <div class="iframe-card-label">p50 / p95 latency</div>
+          <iframe
+            title="Grafana panel: Latency p50 and p95 by cache outcome"
+            src="http://localhost:3001/d-solo/smartroute-gateway/smartroute?orgId=1&panelId=7&refresh=5s&from=now-15m&to=now&theme=dark"
+            loading="lazy"
+          ></iframe>
+        </div>
+
+        <div class="iframe-card">
+          <div class="iframe-card-label">Spend avoided</div>
+          <iframe
+            title="Grafana panel: Spend avoided by cache"
+            src="http://localhost:3001/d-solo/smartroute-gateway/smartroute?orgId=1&panelId=5&refresh=5s&from=now-15m&to=now&theme=dark"
+            loading="lazy"
+          ></iframe>
+        </div>
+      </div>
+
+      <p class="dashboard-note">
+        Grafana panels update automatically every 5 seconds from Prometheus. Note: free-tier large-model calls are paced ~12.5 s apart, so uncached large requests take several seconds.
+      </p>
+    </section>
+  </main>
+
+  <dialog id="help-dialog" aria-labelledby="help-dialog-title">
+    <div class="dialog-header">
+      <h2 id="help-dialog-title">How SmartRoute Works</h2>
+      <button type="button" id="close-help-btn" class="btn-ghost" aria-label="Close help">Close</button>
+    </div>
+    <div class="dialog-body">
+      <p>
+        <strong>SmartRoute</strong> sits between your app and language models to cut latency and API cost using three stages:
+      </p>
+      <ul>
+        <li><strong>Tier routing (<code>auto</code>):</strong> sends grade-school math to the local <code>small</code> model (Qwen3-1.7B via Ollama) and coding, multiple-choice, or open-ended prompts to the <code>large</code> model (Gemini 3.5 Flash-Lite).</li>
+        <li><strong>Exact cache (<code>hit</code>):</strong> SHA-256 lookup in Redis for identical prompts.</li>
+        <li><strong>Semantic cache (<code>semantic_hit</code>):</strong> Redis HNSW vector search (&ge; 0.85 similarity) + number/entity/antonym guard + cross-encoder verification.</li>
+      </ul>
+      <p>
+        <strong>Quick 1-minute test:</strong> Click <em>General (miss &rarr; hit)</em> and press <strong>Send</strong> twice to see <code>miss</code> then <code>hit</code>, then click <em>Paraphrase (semantic_hit)</em> to see a verified semantic cache hit.
+      </p>
+    </div>
+  </dialog>
+
+  <script>
+    // -------------------------------------------------------------------------
+    // 1. 3D Particle AI Globe (Hero Canvas)
+    // -------------------------------------------------------------------------
+    (function initGlobe() {
+      const canvas = document.getElementById("ai-globe");
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      const voiceAudio = document.getElementById("globe-voice");
+      // Placeholder for hover voice audio (e.g., "/static/voice.mp3")
+      const VOICE_AUDIO_SRC = "";
+      if (voiceAudio && VOICE_AUDIO_SRC) {
+        voiceAudio.src = VOICE_AUDIO_SRC;
+      }
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+      const POINT_COUNT = 6400;
+      const HALO_COUNT = 950;
+      const points = [];
+
+      // Surface dots (Fibonacci sphere + slight organic jitter)
+      for (let i = 0; i < POINT_COUNT; i += 1) {
+        const y = 1 - (i / (POINT_COUNT - 1)) * 2;
+        const radiusAtY = Math.sqrt(Math.max(0, 1 - y * y));
+        const theta = Math.PI * (3 - Math.sqrt(5)) * i;
+        const jitter = (Math.random() - 0.5) * 0.016;
+        const r = 1 + jitter;
+        points.push({
+          x: Math.cos(theta) * radiusAtY * r,
+          y: y * r,
+          z: Math.sin(theta) * radiusAtY * r,
+          theta,
+          size: 0.65 + Math.random() * 0.8,
+          halo: false,
+          ox: 0,
+          oy: 0,
+        });
+      }
+
+      // Outer beam of particles around the globe (matching the reference image)
+      for (let i = 0; i < HALO_COUNT; i += 1) {
+        const u = Math.random() * 2 - 1;
+        const t = Math.random() * Math.PI * 2;
+        const radAtU = Math.sqrt(1 - u * u);
+        // Concentrate particles into an atmospheric shell & tilted beam around the sphere
+        const r = 1.03 + Math.pow(Math.random(), 1.7) * 0.28;
+        points.push({
+          x: Math.cos(t) * radAtU * r,
+          y: u * r,
+          z: Math.sin(t) * radAtU * r,
+          theta: t,
+          size: 0.45 + Math.random() * 0.7,
+          halo: true,
+          ox: 0,
+          oy: 0,
+        });
+      }
+
+      let rotY = 0.4;
+      let rotX = 0.12;
+      const targetVelY = 0.0026;
+      let dragging = false;
+      let lastX = 0;
+      let lastY = 0;
+      let hoverActive = false;
+      let pointerX = 0;
+      let pointerY = 0;
+      let audioUnlocked = false;
+
+      function unlockAudio() {
+        if (audioUnlocked || !voiceAudio || !VOICE_AUDIO_SRC) return;
+        audioUnlocked = true;
+        const p = voiceAudio.play();
+        if (p && typeof p.then === "function") {
+          p.then(() => {
+            voiceAudio.pause();
+            voiceAudio.currentTime = 0;
+          }).catch(() => {});
+        }
+      }
+
+      window.addEventListener("pointerdown", unlockAudio, { once: true });
+
+      function playHoverVoice() {
+        if (!voiceAudio || !VOICE_AUDIO_SRC) return;
+        voiceAudio.currentTime = 0;
+        voiceAudio.play().catch(() => {});
+      }
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const rect = canvas.getBoundingClientRect();
+        canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+        canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+
+      resize();
+      window.addEventListener("resize", resize);
+
+      canvas.addEventListener("pointerenter", (e) => {
+        const rect = canvas.getBoundingClientRect();
+        pointerX = e.clientX - rect.left;
+        pointerY = e.clientY - rect.top;
+        hoverActive = true;
+        playHoverVoice();
+      });
+
+      canvas.addEventListener("pointerleave", () => {
+        hoverActive = false;
+        dragging = false;
+      });
+
+      canvas.addEventListener("pointerdown", (e) => {
+        dragging = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        canvas.setPointerCapture(e.pointerId);
+        playHoverVoice();
+      });
+
+      canvas.addEventListener("pointermove", (e) => {
+        const rect = canvas.getBoundingClientRect();
+        pointerX = e.clientX - rect.left;
+        pointerY = e.clientY - rect.top;
+        hoverActive = true;
+
+        if (!dragging) return;
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        rotY += dx * 0.006;
+        rotX = Math.max(-0.9, Math.min(0.9, rotX + dy * 0.006));
+      });
+
+      canvas.addEventListener("pointerup", () => {
+        dragging = false;
+      });
+      canvas.addEventListener("pointercancel", () => {
+        dragging = false;
+      });
+
+      function draw(timeMs) {
+        const w = canvas.clientWidth;
+        const h = canvas.clientHeight;
+        ctx.clearRect(0, 0, w, h);
+
+        const cx = w / 2;
+        const cy = h / 2;
+        const scale = Math.min(w, h) * 0.37;
+        const t = reducedMotion ? 0 : timeMs * 0.001;
+
+        // Smooth standing-wave oscillation matching the breathing Siri-orb video
+        const arch = reducedMotion ? -0.18 : Math.sin(t * 2.6) * 0.24;
+        const sway = reducedMotion ? 0 : Math.cos(t * 1.3) * 0.04;
+
+        // Subtle warm ambient glow behind the orb (#F6C362 -> #A45429 -> #080808)
+        ctx.globalCompositeOperation = "source-over";
+        const topGlow = ctx.createRadialGradient(cx - scale * 0.15, cy + arch * scale * 0.3, scale * 0.08, cx, cy, scale * 1.3);
+        topGlow.addColorStop(0, "rgba(246, 195, 98, 0.12)");
+        topGlow.addColorStop(0.55, "rgba(164, 84, 41, 0.06)");
+        topGlow.addColorStop(1, "rgba(8, 8, 8, 0)");
+        ctx.fillStyle = topGlow;
+        ctx.beginPath();
+        ctx.arc(cx, cy, scale * 1.3, 0, Math.PI * 2);
+        ctx.fill();
+
+        // 5-stop palette: #FFFFFF -> #FFFF92 -> #F6C362 -> #D78E4A -> #A45429
+        function samplePalette(intensity) {
+          if (intensity > 0.84) {
+            const k = (intensity - 0.84) / 0.16;
+            return [255, 255, Math.round(146 + 109 * k)]; // #FFFF92 -> #FFFFFF
+          }
+          if (intensity > 0.62) {
+            const k = (intensity - 0.62) / 0.22;
+            return [Math.round(246 + 9 * k), Math.round(195 + 60 * k), Math.round(98 + 48 * k)]; // #F6C362 -> #FFFF92
+          }
+          if (intensity > 0.36) {
+            const k = (intensity - 0.36) / 0.26;
+            return [Math.round(215 + 31 * k), Math.round(142 + 53 * k), Math.round(74 + 24 * k)]; // #D78E4A -> #F6C362
+          }
+          const k = Math.max(0, intensity / 0.36);
+          return [Math.round(164 + 51 * k), Math.round(84 + 58 * k), Math.round(41 + 33 * k)]; // #A45429 -> #D78E4A
+        }
+
+        const cosY = Math.cos(rotY);
+        const sinY = Math.sin(rotY);
+        const cosX = Math.cos(rotX);
+        const sinX = Math.sin(rotX);
+
+        ctx.globalCompositeOperation = "lighter";
+
+        for (let i = 0; i < points.length; i += 1) {
+          const p = points[i];
+          const x1 = p.x * cosY - p.z * sinY;
+          const z1 = p.z * cosY + p.x * sinY;
+          const y2 = p.y * cosX - z1 * sinX;
+          const z2 = z1 * cosX + p.y * sinX;
+
+          const perspective = 2.8 / (2.8 - z2);
+          const basePx = cx + x1 * scale * perspective;
+          const basePy = cy + y2 * scale * perspective;
+
+          // Hover cursor-repulsion ripple (matching the reference video)
+          if (hoverActive && !reducedMotion && z2 > -0.35) {
+            const dx = basePx - pointerX;
+            const dy = basePy - pointerY;
+            const distSq = dx * dx + dy * dy;
+            const radius = scale * 0.34;
+            if (distSq < radius * radius && distSq > 0.01) {
+              const dist = Math.sqrt(distSq);
+              const force = (1 - dist / radius) * 26;
+              p.ox += ((dx / dist) * force - p.ox) * 0.25;
+              p.oy += ((dy / dist) * force - p.oy) * 0.25;
+            } else {
+              p.ox *= 0.86;
+              p.oy *= 0.86;
+            }
+          } else {
+            p.ox *= 0.86;
+            p.oy *= 0.86;
+          }
+
+          const px = basePx + p.ox;
+          const py = basePy + p.oy;
+
+          // Directional warmth: brighter on left/top-left, dimmer #A45429 toward right edge
+          const leftBias = Math.max(0, Math.min(1, 0.62 - x1 * 0.48));
+
+          if (p.halo) {
+            // Outer beam of particles around the globe (stronger near the rim & upper-left arc)
+            const beamArc = 0.45 + 0.55 * Math.max(0, 0.5 - y2 * 0.45 - x1 * 0.35);
+            const haloIntensity = Math.min(1, 0.2 + 0.65 * leftBias * beamArc);
+            const [hr, hg, hb] = samplePalette(haloIntensity);
+            const haloAlpha = Math.max(0.04, 0.34 * beamArc * ((z2 + 1.2) * 0.45));
+            ctx.fillStyle = `rgba(${hr}, ${hg}, ${hb}, ${haloAlpha.toFixed(3)})`;
+            ctx.beginPath();
+            ctx.arc(px, py, p.size, 0, Math.PI * 2);
+            ctx.fill();
+            continue;
+          }
+
+          // Center-arching wave that breathes up and down smoothly
+          const dome = Math.cos(Math.min(Math.PI / 2, Math.abs(x1) * 1.35));
+          const waveY = arch * dome + sway * Math.sin(x1 * 3.0 + t * 2.0) - x1 * 0.09;
+          const distToWave = y2 - waveY;
+          const absWave = Math.abs(distToWave);
+
+          // Fresnel rim factor: brightens dots near the sphere's outer silhouette
+          const radialSq = Math.min(1, x1 * x1 + y2 * y2);
+          const fresnel = Math.pow(radialSq, 2.25);
+          const front = Math.max(0, (z2 + 0.35) / 1.35);
+
+          // Brightest along the wave crest and left-rim silhouette
+          const centerFocus = 0.55 + 0.45 * Math.exp(-(x1 * x1) / 0.34);
+          const waveGlow = Math.exp(-(absWave * absWave) / 0.018) * centerFocus;
+
+          const brightness = Math.min(
+            1,
+            waveGlow * (0.45 + 0.55 * front) + fresnel * (0.45 + 0.45 * leftBias) + 0.02 * front
+          );
+
+          if (brightness < 0.045) continue;
+
+          // Map combined intensity + leftBias into the 5-stop warm palette
+          const paletteVal = Math.min(1, brightness * (0.65 + 0.45 * leftBias));
+          const [r, g, b] = samplePalette(paletteVal);
+
+          const alpha = Math.min(0.96, brightness * (0.35 + 0.65 * Math.max(front, fresnel)));
+          const dotSize = p.size * (0.75 + 0.55 * waveGlow + 0.35 * fresnel);
+
+          ctx.fillStyle = `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(px, py, dotSize, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.globalCompositeOperation = "source-over";
+
+        if (!reducedMotion && !dragging) {
+          rotY += targetVelY * 0.45;
+        }
+        if (!reducedMotion) {
+          requestAnimationFrame(draw);
+        }
+      }
+
+      if (reducedMotion) {
+        draw(0);
+      } else {
+        requestAnimationFrame(draw);
+      }
+    })();
+
+    // -------------------------------------------------------------------------
+    // 2. Typewriter Description Animation
+    // -------------------------------------------------------------------------
+    (function initTypewriter() {
+      const el = document.getElementById("typewriter-text");
+      if (!el) return;
+      const phrases = [
+        "Cost-aware LLM gateway with exact & semantic caching.",
+        "Routes math to Qwen3-1.7B and complex prompts to Gemini 3.5 Flash-Lite.",
+        "35% lower cost with verified Redis vector caching and live Grafana metrics."
+      ];
+
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        el.textContent = phrases[0];
+        return;
+      }
+
+      let phraseIndex = 0;
+      let charIndex = phrases[0].length;
+      let deleting = false;
+
+      function tick() {
+        const current = phrases[phraseIndex];
+        if (!deleting) {
+          charIndex += 1;
+          el.textContent = current.slice(0, charIndex);
+          if (charIndex >= current.length) {
+            deleting = true;
+            setTimeout(tick, 2200);
+            return;
+          }
+          setTimeout(tick, 32);
+        } else {
+          charIndex -= 1;
+          el.textContent = current.slice(0, charIndex);
+          if (charIndex <= 0) {
+            deleting = false;
+            phraseIndex = (phraseIndex + 1) % phrases.length;
+            setTimeout(tick, 350);
+            return;
+          }
+          setTimeout(tick, 18);
+        }
+      }
+
+      setTimeout(() => {
+        deleting = true;
+        tick();
+      }, 2200);
+    })();
+
+    // -------------------------------------------------------------------------
+    // 3. Help Modal Dialog
+    // -------------------------------------------------------------------------
+    const helpDialog = document.getElementById("help-dialog");
+    const heroHelpBtn = document.getElementById("hero-help-btn");
+    const navHelpBtn = document.getElementById("nav-help-btn");
+    const closeHelpBtn = document.getElementById("close-help-btn");
+
+    function openHelp() {
+      if (helpDialog && !helpDialog.open) {
+        helpDialog.showModal();
+      }
+    }
+
+    heroHelpBtn?.addEventListener("click", openHelp);
+    navHelpBtn?.addEventListener("click", openHelp);
+    closeHelpBtn?.addEventListener("click", () => helpDialog?.close());
+    helpDialog?.addEventListener("click", (e) => {
+      if (e.target === helpDialog) helpDialog.close();
+    });
+
+    // -------------------------------------------------------------------------
+    // 4. Gateway Chat & Demo Flow
+    // -------------------------------------------------------------------------
+    const form = document.getElementById("chat-form");
+    const promptInput = document.getElementById("prompt");
+    const tierSelect = document.getElementById("tier");
+    const sendBtn = document.getElementById("send-btn");
+    const demoBtn = document.getElementById("demo-btn");
+    const statusBar = document.getElementById("status-bar");
+    const statusText = document.getElementById("status-text");
+    const errorBanner = document.getElementById("error-banner");
+
+    const resultAnswer = document.getElementById("result-answer");
+    const resultBadges = document.getElementById("result-badges");
+    const badgeRoute = document.getElementById("badge-route");
+    const badgeCache = document.getElementById("badge-cache");
+    const resultMetrics = document.getElementById("result-metrics");
+    const metricLatency = document.getElementById("metric-latency");
+    const metricCost = document.getElementById("metric-cost");
+    const metricSaved = document.getElementById("metric-saved");
+    const metricTokens = document.getElementById("metric-tokens");
+    const metricSimilarity = document.getElementById("metric-similarity");
+    const semanticMatch = document.getElementById("semantic-match");
+
+    const historyEmpty = document.getElementById("history-empty");
+    const historyList = document.getElementById("history-list");
+
+    const DEMO_STEPS = [
+      { prompt: "Why is the sky blue?", tier: "auto" },
+      { prompt: "Why is the sky blue?", tier: "auto" },
+      { prompt: "A shop sells 12 pencils at 5 rupees each. What is the total cost?", tier: "auto" },
+      { prompt: "A shop sells 13 pencils at 5 rupees each. What is the total cost?", tier: "auto" },
+    ];
+
+    let isBusy = false;
+
+    function setLoading(loading, message = "Waiting for gateway response...") {
+      isBusy = loading;
+      sendBtn.disabled = loading;
+      demoBtn.disabled = loading;
+      statusText.textContent = message;
+      statusBar.hidden = !loading;
+    }
+
+    function showError(message) {
+      errorBanner.textContent = message;
+      errorBanner.hidden = false;
+    }
+
+    function clearError() {
+      errorBanner.textContent = "";
+      errorBanner.hidden = true;
+    }
+
+    function formatUsd(value) {
+      return `$${Number(value || 0).toFixed(6)}`;
+    }
+
+    function renderResult(prompt, data) {
+      resultAnswer.classList.remove("result-placeholder");
+      resultAnswer.textContent = data.answer ?? "(empty response)";
+
+      const route = data.route || "unknown";
+      const cache = data.cache || "miss";
+
+      badgeRoute.textContent = `route: ${route}`;
+      badgeRoute.className = `badge badge-route-${route}`;
+
+      badgeCache.textContent = `cache: ${cache}`;
+      badgeCache.className = `badge badge-cache-${cache}`;
+      resultBadges.hidden = false;
+
+      metricLatency.textContent = `latency: ${Number(data.latency_s ?? 0).toFixed(3)} s`;
+      metricCost.textContent = `cost: ${formatUsd(data.cost_usd)}`;
+      metricSaved.textContent = `saved: ${formatUsd(data.saved_cost_usd)}`;
+      metricTokens.textContent = `tokens: ${data.tokens_in ?? 0} in / ${data.tokens_out ?? 0} out`;
+
+      if (cache === "semantic_hit" && data.similarity !== undefined) {
+        metricSimilarity.textContent = `similarity: ${Number(data.similarity).toFixed(3)}`;
+        metricSimilarity.hidden = false;
+        semanticMatch.textContent = `Matched prompt: "${data.matched_prompt ?? ""}"`;
+        semanticMatch.hidden = false;
+      } else {
+        metricSimilarity.textContent = "";
+        metricSimilarity.hidden = true;
+        semanticMatch.textContent = "";
+        semanticMatch.hidden = true;
+      }
+
+      resultMetrics.hidden = false;
+      prependHistory(prompt, route, cache, data.latency_s ?? 0);
+    }
+
+    function prependHistory(prompt, route, cache, latency) {
+      historyEmpty.hidden = true;
+      historyList.hidden = false;
+
+      const li = document.createElement("li");
+      li.className = "history-item";
+
+      const promptSpan = document.createElement("span");
+      promptSpan.className = "history-prompt";
+      promptSpan.textContent = prompt;
+
+      const metaSpan = document.createElement("span");
+      metaSpan.className = "history-meta";
+      metaSpan.textContent = `${route} · ${cache} · ${Number(latency).toFixed(2)} s`;
+
+      li.append(promptSpan, metaSpan);
+      historyList.prepend(li);
+    }
+
+    async function sendPrompt(prompt, tier, statusMessage = "Waiting for gateway response...") {
+      clearError();
+      setLoading(true, statusMessage);
+      try {
+        const res = await fetch("/chat", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ prompt, tier }),
+        });
+        if (!res.ok) {
+          showError(`The gateway returned an error (HTTP ${res.status}). Is Ollama running?`);
+          return false;
+        }
+        const data = await res.json();
+        renderResult(prompt, data);
+        return true;
+      } catch (err) {
+        showError("Could not reach the gateway at /chat. Make sure SmartRoute is running.");
+        return false;
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (isBusy) return;
+      const prompt = promptInput.value.trim();
+      if (!prompt) {
+        promptInput.focus();
+        return;
+      }
+      await sendPrompt(prompt, tierSelect.value);
+    });
+
+    promptInput.addEventListener("keydown", (e) => {
+      if (e.isComposing) return;
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        e.preventDefault();
+        form.requestSubmit();
+      }
+    });
+
+    document.querySelectorAll(".chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        if (isBusy) return;
+        promptInput.value = chip.dataset.prompt || "";
+        if (chip.dataset.tier) {
+          tierSelect.value = chip.dataset.tier;
+        }
+        promptInput.focus();
+      });
+    });
+
+    demoBtn.addEventListener("click", async () => {
+      if (isBusy) return;
+      for (let i = 0; i < DEMO_STEPS.length; i += 1) {
+        const step = DEMO_STEPS[i];
+        promptInput.value = step.prompt;
+        tierSelect.value = step.tier;
+        const ok = await sendPrompt(
+          step.prompt,
+          step.tier,
+          `Running demo step ${i + 1} of ${DEMO_STEPS.length}...`
+        );
+        if (!ok) break;
+      }
+    });
+  </script>
+</body>
+</html>
