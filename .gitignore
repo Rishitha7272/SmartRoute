@@ -1,6 +1,6 @@
 .env
 venv/
 __pycache__/
-results.csvmonitoring/data/
-files/train_*.jsonl
-files/train2.jsonl
+results.csv
+monitoring/data/
+files/
