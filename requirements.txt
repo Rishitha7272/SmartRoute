@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pydantic
+requests
+python-dotenv
+redis
+numpy
+sentence-transformers
+prometheus-client
