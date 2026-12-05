@@ -339,6 +339,46 @@ curl -s localhost:3000/chat -H 'content-type: application/json' \
 
 `tier` is `auto` (the router decides), `small`, or `large`. The response includes `route`, `cache` (`miss`, `hit` or `semantic_hit`), `latency_s`, `cost_usd`, `saved_cost_usd` and token counts. Send the same or a reworded question again to see a cache hit, then run `python3 traffic.py` (19 scripted requests) and watch the dashboard fill in.
 
+### Try it: see caching and routing
+
+```bash
+ask() { curl -s localhost:3000/chat -H 'content-type: application/json' -d "{\"prompt\":\"$1\",\"tier\":\"${2:-auto}\"}" | python3 -m json.tool; }
+
+ask "Why is the sky blue?"        # cache: miss, route: large
+ask "Why is the sky blue?"        # cache: hit, ~0.01 s
+ask "A shop sells 12 pencils at 5 rupees each. What is the total cost?"   # route: small
+ask "A shop sells 13 pencils at 5 rupees each. What is the total cost?"   # cache: miss (one number changed)
+```
+
+| Field | Meaning |
+|---|---|
+| `route` | `small` (local Qwen) or `large` (Gemini): the routing decision |
+| `cache` | `miss`, `hit` (exact repeat) or `semantic_hit` (reworded repeat) |
+| `similarity`, `matched_prompt` | on a semantic hit: how close, and which earlier question was reused |
+| `latency_s`, `cost_usd`, `saved_cost_usd` | time, estimated cost paid, estimated cost the cache avoided |
+
+Reset the cache with `docker compose exec redis redis-cli FLUSHALL`.
+
+
+### Use it from any OpenAI client
+
+SmartRoute also exposes an OpenAI-compatible API, so an existing app can use it by changing the base URL. Caching, routing and metrics all apply.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:3000/v1", api_key="anything")
+r = client.chat.completions.create(
+    model="auto",   # "auto" = router decides; "small" / "large" force a tier
+    messages=[{"role": "user", "content": "Why is the sky blue?"}],
+)
+print(r.choices[0].message.content)
+print(r.model_extra["smartroute"])   # route, cache, latency_s, cost_usd, saved_cost_usd, ...
+```
+
+Endpoints: `POST /v1/chat/completions` and `GET /v1/models`. Routing and cache outcome are also returned as response headers (`X-SmartRoute-Route`, `X-SmartRoute-Cache`). `stream: true` is accepted, but the whole answer arrives as a single chunk. Client `system` messages are ignored, because the gateway uses its own system prompt. Any model name other than `small` or `large` is treated as `auto`.
+
+
 How the containers fit together:
 
 | Container | Image | Notes |

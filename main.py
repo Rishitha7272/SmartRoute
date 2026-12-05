@@ -159,3 +159,82 @@ def chat(q: Query):
         "tokens_out": res["tokens_out"],
         "latency_s": latency,
     }
+
+# ---------------------------------------------------------------------------
+# OpenAI-compatible API: lets any OpenAI client use SmartRoute by changing base_url
+# ---------------------------------------------------------------------------
+import json
+import uuid
+from typing import Any
+
+from fastapi.responses import JSONResponse, StreamingResponse
+
+
+class OAIMessage(BaseModel):
+    role: str
+    content: Any = ""
+
+
+class OAIRequest(BaseModel):
+    model: str = "auto"  # "auto" (router decides), "small", "large"; any other name -> auto
+    messages: list[OAIMessage]
+    stream: bool = False
+
+
+def _text(content):
+    if isinstance(content, list):  # OpenAI "content parts" format
+        return " ".join(p.get("text", "") for p in content if isinstance(p, dict))
+    return str(content)
+
+
+def _flatten(messages):
+    # the gateway uses its own system prompt, so client system messages are ignored
+    turns = [m for m in messages if m.role != "system"]
+    if len(turns) == 1:
+        return _text(turns[0].content)
+    return "\n".join(f"{m.role}: {_text(m.content)}" for m in turns) + "\nassistant:"
+
+
+def _sse(r, cid, created):
+    base = {"id": cid, "object": "chat.completion.chunk", "created": created, "model": r["model"]}
+    delta = {"role": "assistant", "content": r["answer"]}
+    yield "data: " + json.dumps({**base, "choices": [{"index": 0, "delta": delta, "finish_reason": None}]}) + "\n\n"
+    yield "data: " + json.dumps({**base, "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}) + "\n\n"
+    yield "data: [DONE]\n\n"
+
+
+@app.get("/v1/models")
+def list_models():
+    return {
+        "object": "list",
+        "data": [{"id": m, "object": "model", "created": 0, "owned_by": "smartroute"}
+                 for m in ("auto", "small", "large")],
+    }
+
+
+@app.post("/v1/chat/completions")
+def chat_completions(req: OAIRequest):
+    tier = req.model if req.model in ("small", "large") else "auto"
+    try:
+        r = chat(Query(prompt=_flatten(req.messages), tier=tier))
+    except Exception as e:
+        return JSONResponse(status_code=502, content={"error": {"message": str(e), "type": "upstream_error"}})
+
+    cid, created = "chatcmpl-" + uuid.uuid4().hex[:24], int(time.time())
+    headers = {"X-SmartRoute-Route": str(r.get("route")), "X-SmartRoute-Cache": r["cache"]}
+
+    if req.stream:  # whole answer is sent as one chunk (the gateway does not stream yet)
+        return StreamingResponse(_sse(r, cid, created), media_type="text/event-stream", headers=headers)
+
+    return JSONResponse(headers=headers, content={
+        "id": cid,
+        "object": "chat.completion",
+        "created": created,
+        "model": r["model"],
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": r["answer"]},
+                     "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": r["tokens_in"], "completion_tokens": r["tokens_out"],
+                  "total_tokens": r["tokens_in"] + r["tokens_out"]},
+        "smartroute": {k: r[k] for k in ("route", "cache", "latency_s", "cost_usd", "saved_cost_usd",
+                                         "similarity", "matched_prompt") if k in r},
+    })
