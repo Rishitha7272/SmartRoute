@@ -1,5 +1,7 @@
 # SmartRoute
 
+![tests](https://github.com/Rishitha7272/SmartRoute/actions/workflows/tests.yml/badge.svg)
+
 An LLM gateway that sits between an application and its language models and reduces cost and latency with three mechanisms:
 
 1. an **exact-match cache** (Redis),
