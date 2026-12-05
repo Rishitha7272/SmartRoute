@@ -4,18 +4,18 @@ PRICE_LARGE = (0.10, 0.40)  # PLACEHOLDER $/1M tokens (input, output); small mod
 
 def load(which):
     rows = {}
-    for l in open(f"graded_{which}.jsonl"):
+    for l in open(f"files/graded_{which}.jsonl"):
         if l.strip():
             r = json.loads(l)
             if r["split"] == "tune":
                 rows[r["id"]] = r
     preds = {}
-    for l in open(f"preds_{which}.jsonl"):
+    for l in open(f"files/preds_{which}.jsonl"):
         if l.strip():
             p = json.loads(l)
             preds[p["id"]] = p
     try:
-        for l in open(f"judged_{which}.jsonl"):
+        for l in open(f"files/judged_{which}.jsonl"):
             if not l.strip():
                 continue
             j = json.loads(l)

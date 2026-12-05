@@ -1,7 +1,7 @@
 import json
 
 def load(which):
-    rows = [json.loads(l) for l in open(f"graded_{which}.jsonl") if l.strip()]
+    rows = [json.loads(l) for l in open(f"files/graded_{which}.jsonl") if l.strip()]
     return {r["id"]: r for r in rows if r["correct"] is not None}
 
 s, l = load("small"), load("large")

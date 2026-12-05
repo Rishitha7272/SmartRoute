@@ -3,7 +3,7 @@ import re
 import numpy as np
 from sentence_transformers import SentenceTransformer
 
-rows = [json.loads(l) for l in open("eval_final.jsonl") if l.strip()]
+rows = [json.loads(l) for l in open("files/eval_final.jsonl") if l.strip()]
 
 def text_of(r):
     ch = r.get("choices")

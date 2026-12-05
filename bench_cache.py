@@ -2,7 +2,7 @@ import json, re, time, statistics
 import requests
 
 URL = "http://localhost:3000/chat"
-rows = [json.loads(l) for l in open("eval_final.jsonl") if l.strip()]
+rows = [json.loads(l) for l in open("files/eval_final.jsonl") if l.strip()]
 rows = [r for r in rows if r["split"] == "tune"]
 byid = {r["id"]: r for r in rows}
 

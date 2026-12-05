@@ -2,20 +2,20 @@ import json, sys
 from large import ask_large
 
 which = sys.argv[1]  # small or large
-ev = [json.loads(l) for l in open("eval_final.jsonl") if l.strip()]
+ev = [json.loads(l) for l in open("files/eval_final.jsonl") if l.strip()]
 graded = {}
-for l in open(f"graded_{which}.jsonl"):
+for l in open(f"files/graded_{which}.jsonl"):
     if l.strip():
         g = json.loads(l)
         graded[g["id"]] = g
 preds = {}
-for l in open(f"preds_{which}.jsonl"):
+for l in open(f"files/preds_{which}.jsonl"):
     if l.strip():
         p = json.loads(l)
         preds[p["id"]] = p
 
 todo = [r for r in ev if r["split"] == "tune" and graded.get(r["id"], {}).get("correct") is None]
-out_file = f"judged_{which}.jsonl"
+out_file = f"files/judged_{which}.jsonl"
 done = set()
 try:
     done = {json.loads(l)["id"] for l in open(out_file) if l.strip()}

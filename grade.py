@@ -2,11 +2,11 @@ import json, re, sys, subprocess, tempfile, os, collections
 
 which = sys.argv[1] if len(sys.argv) > 1 else "small"
 ev = {}
-for l in open("eval_final.jsonl"):
+for l in open("files/eval_final.jsonl"):
     if l.strip():
         r = json.loads(l)
         ev[r["id"]] = r
-preds = [json.loads(l) for l in open(f"preds_{which}.jsonl") if l.strip()]
+preds = [json.loads(l) for l in open(f"files/preds_{which}.jsonl") if l.strip()]
 
 def letter_of(exp, choices):
     s = str(exp).strip()
@@ -72,7 +72,7 @@ for p in preds:
     p["difficulty"] = r["difficulty"]
     p["answer_type"] = t
 
-with open(f"graded_{which}.jsonl", "w") as f:
+with open(f"files/graded_{which}.jsonl", "w") as f:
     for p in preds:
         f.write(json.dumps(p) + "\n")
 

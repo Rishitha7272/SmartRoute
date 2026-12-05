@@ -1,8 +1,8 @@
 import json, sys, time, os, requests
 
-SRC = "eval_final.jsonl"
+SRC = "files/eval_final.jsonl"
 which = sys.argv[1] if len(sys.argv) > 1 else "small"
-OUT = f"preds_{which}.jsonl"
+OUT = f"files/preds_{which}.jsonl"
 SYSTEM = "Answer concisely and accurately."
 
 def format_choices(ch):

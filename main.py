@@ -2,22 +2,58 @@ import time
 import requests
 from fastapi import FastAPI
 from pydantic import BaseModel
-import semcache
+from prometheus_client import Counter, Histogram, make_asgi_app
 
 import cache
+import router
+import semcache
 from large import ask_large
 
 app = FastAPI()
 semcache.ensure_index()
+app.mount("/metrics", make_asgi_app())
+
 OLLAMA = "http://localhost:11434/api/generate"
 SYSTEM = "Answer concisely and accurately."
 
 # PLACEHOLDER prices in USD per 1M tokens (input, output). Replace with real list prices later.
 PRICES = {"small": (0.0, 0.0), "large": (0.10, 0.40)}
 
+# Prometheus metrics (low-cardinality labels only)
+REQS = Counter("smartroute_requests_total", "Requests", ["route", "cache"])
+COST = Counter("smartroute_cost_usd_total", "Spend in USD (small model costs 0 cash)", ["route"])
+SAVED = Counter("smartroute_saved_cost_usd_total", "Spend avoided by cache hits", ["route"])
+SAVED_LAT = Counter("smartroute_saved_latency_seconds_total", "Model time avoided by cache hits", ["route"])
+TOKENS = Counter("smartroute_tokens_total", "Tokens sent to models", ["route", "direction"])
+LATENCY = Histogram("smartroute_latency_seconds", "End-to-end request latency", ["route", "cache"],
+                    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60))
+
+for _t in ("small", "large"):
+    for _k in ("miss", "hit", "semantic_hit"):
+        REQS.labels(_t, _k)
+        LATENCY.labels(_t, _k)
+    COST.labels(_t)
+    SAVED.labels(_t)
+    SAVED_LAT.labels(_t)
+    TOKENS.labels(_t, "in")
+    TOKENS.labels(_t, "out")
+
+def record(tier, kind, latency, cost, saved, saved_latency, tin, tout):
+    REQS.labels(tier, kind).inc()
+    LATENCY.labels(tier, kind).observe(latency)
+    COST.labels(tier).inc(cost)
+    if saved:
+        SAVED.labels(tier).inc(saved)
+    if saved_latency > 0:
+        SAVED_LAT.labels(tier).inc(saved_latency)
+    TOKENS.labels(tier, "in").inc(tin)
+    TOKENS.labels(tier, "out").inc(tout)
+
+
 class Query(BaseModel):
     prompt: str
-    tier: str = "small"  # "small" or "large"
+    tier: str = "small"  # "small", "large" or "auto"
+
 
 def ask_small(prompt):
     start = time.time()
@@ -41,10 +77,14 @@ def ask_small(prompt):
         "latency_s": round(time.time() - start, 3),
     }
 
+
 @app.post("/chat")
 def chat(q: Query):
     start = time.time()
-    tier = q.tier if q.tier in PRICES else "small"
+    if q.tier == "auto":
+        tier = router.choose_tier(q.prompt)
+    else:
+        tier = q.tier if q.tier in PRICES else "small"
 
     hit = None
     try:
@@ -53,12 +93,15 @@ def chat(q: Query):
         pass  # Redis down: skip the cache and answer normally
 
     if hit:
+        latency = round(time.time() - start, 3)
+        record(tier, "hit", latency, 0.0, hit["cost_usd"],
+               hit.get("origin_latency_s", 0) - latency, 0, 0)
         return {
             **hit,
             "cache": "hit",
             "tokens_in": 0,
             "tokens_out": 0,
-            "latency_s": round(time.time() - start, 3),
+            "latency_s": latency,
             "cost_usd": 0.0,
             "saved_cost_usd": hit["cost_usd"],
         }
@@ -70,6 +113,9 @@ def chat(q: Query):
         print("semcache.get error:", e)
     if sh:
         value, sim, matched = sh
+        latency = round(time.time() - start, 3)
+        record(tier, "semantic_hit", latency, 0.0, value["cost_usd"],
+               value.get("origin_latency_s", 0) - latency, 0, 0)
         return {
             **value,
             "cache": "semantic_hit",
@@ -77,7 +123,7 @@ def chat(q: Query):
             "matched_prompt": matched,
             "tokens_in": 0,
             "tokens_out": 0,
-            "latency_s": round(time.time() - start, 3),
+            "latency_s": latency,
             "cost_usd": 0.0,
             "saved_cost_usd": value["cost_usd"],
         }
@@ -101,10 +147,12 @@ def chat(q: Query):
             semcache.put(q.prompt, tier, out)
         except Exception as e:
             print("semcache.put error:", e)
+    latency = round(time.time() - start, 3)
+    record(tier, "miss", latency, cost, 0.0, 0.0, res["tokens_in"], res["tokens_out"])
     return {
         **out,
         "cache": "miss",
         "tokens_in": res["tokens_in"],
         "tokens_out": res["tokens_out"],
-        "latency_s": round(time.time() - start, 3),
+        "latency_s": latency,
     }
