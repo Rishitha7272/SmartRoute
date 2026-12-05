@@ -37,8 +37,18 @@ def embed(prompt):
     return model.encode(prompt, normalize_embeddings=True).astype(np.float32)
 
 
+# spelled-out numbers count as digits ("five" == "5"); "one" is left out on purpose (usually a pronoun)
+NUMBER_WORDS = {w: str(i) for i, w in enumerate(
+    ["two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+     "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"], start=2)}
+NUMBER_WORDS.update({"zero": "0", "thirty": "30", "forty": "40", "fifty": "50", "sixty": "60",
+                     "seventy": "70", "eighty": "80", "ninety": "90", "hundred": "100", "thousand": "1000"})
+
+
 def numbers(text):
-    return sorted(re.findall(r"\d+(?:\.\d+)?", text))
+    found = re.findall(r"\d+(?:\.\d+)?", text)
+    found += [NUMBER_WORDS[w] for w in re.findall(r"[a-z]+", text.lower()) if w in NUMBER_WORDS]
+    return sorted(found)
 
 
 def caps(text):  # names, units, Roman numerals: capitalized words that do not just start a sentence
@@ -54,8 +64,52 @@ def caps(text):  # names, units, Roman numerals: capitalized words that do not j
     return out
 
 
+def _pair(left, right):
+    return frozenset(left.split()), frozenset(right.split())
+
+
+# hand-written opposite word groups: a question about one side must not reuse the answer to the other
+OPPOSITES = [
+    _pair("closest nearest closer nearer", "farthest furthest farther further"),
+    _pair("first earliest", "last latest final"),
+    _pair("before earlier", "after later"),
+    _pair("more most greater greatest larger largest bigger biggest higher highest increase increases increased maximum",
+          "less least fewer fewest smaller smallest lower lowest decrease decreases decreased minimum"),
+    _pair("north northern", "south southern"),
+    _pair("east eastern", "west western"),
+    _pair("hot hotter hottest warm warmer warmest", "cold colder coldest cool cooler coolest"),
+    _pair("boil boils boiling", "freeze freezes freezing frozen"),
+    _pair("win wins won winner", "lose loses lost loser"),
+    _pair("true", "false"),
+    _pair("correct", "incorrect wrong"),
+    _pair("positive", "negative"),
+    _pair("add adds added plus sum", "subtract subtracts subtracted minus difference"),
+    _pair("multiply multiplied times product", "divide divided quotient"),
+    _pair("buy buys bought", "sell sells sold"),
+    _pair("older oldest", "younger youngest"),
+    _pair("taller tallest", "shorter shortest"),
+    _pair("faster fastest", "slower slowest"),
+    _pair("heavier heaviest", "lighter lightest"),
+    _pair("built founded created", "destroyed collapsed demolished"),
+    _pair("alive", "dead died"),
+    _pair("male", "female"),
+    _pair("mother mom", "father dad"),
+    _pair("parent parents", "child children son daughter"),
+    _pair("husband", "wife"),
+]
+
+
+def opposite_words(a, b):
+    wa, wb = set(re.findall(r"[a-z]+", a.lower())), set(re.findall(r"[a-z]+", b.lower()))
+    for left, right in OPPOSITES:
+        la, ra, lb, rb = wa & left, wa & right, wb & left, wb & right
+        if (la and not ra and rb and not lb) or (ra and not la and lb and not rb):
+            return True
+    return False
+
+
 def guard_ok(a, b):
-    return numbers(a) == numbers(b) and caps(a) == caps(b)
+    return numbers(a) == numbers(b) and caps(a) == caps(b) and not opposite_words(a, b)
 
 
 def verify_score(a, b):

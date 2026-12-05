@@ -2,37 +2,23 @@
 
 ![tests](https://github.com/Rishitha7272/SmartRoute/actions/workflows/tests.yml/badge.svg)
 
-An LLM gateway that sits between an application and its language models and reduces cost and latency with three mechanisms:
+An LLM gateway that sits between an application and its language models and cuts cost and latency with three mechanisms:
 
 1. an **exact-match cache** (Redis),
-2. a **semantic cache** (Redis vector index, with a verification stage so it does not reuse answers for questions that only *look* similar), and
+2. a **semantic cache** (Redis vector index plus a verification stage, so it does not reuse answers for questions that only *look* similar), and
 3. **cost-aware routing** between a small local model and a larger hosted one.
 
-Every request is measured (tokens, latency, estimated cost, cache outcome) and exposed to **Prometheus** and **Grafana**.
+Every request is measured (tokens, latency, estimated cost, cache outcome) and exported to **Prometheus** and **Grafana**. An **OpenAI-compatible API** lets existing apps use it by changing one URL.
 
-This is a working prototype, evaluated on a 180-question benchmark. The project is as much about **measuring honestly** as about building: it includes negative results (a learned router that did not work well enough) and a cache failure that was found by testing and then fixed. Read [Limitations](#limitations) before relying on any number below.
+It is a working prototype evaluated on a 180-question benchmark. The project is as much about **measuring honestly** as building: it includes a negative result (a learned router that did not work) and a cache failure that was found by testing and then fixed. See [Limitations](#limitations).
 
----
-
-## Contents
-
-1. [Key results](#key-results)
-2. [Architecture](#architecture)
-3. [Models, hardware and cost model](#models-hardware-and-cost-model)
-4. [Evaluation set and methodology](#evaluation-set-and-methodology)
-5. [Build log: what was built and measured](#build-log-what-was-built-and-measured)
-6. [All tests at a glance](#all-tests-at-a-glance)
-7. [Quickstart](#quickstart)
-8. [Repository layout](#repository-layout)
-9. [Reproducing the results](#reproducing-the-results)
-10. [Limitations](#limitations)
-11. [Future work](#future-work)
+![Dashboard](docs/dashboard.png)
 
 ---
 
 ## Key results
 
-All routing numbers are on the **untouched test split (91 questions)**. Dollar figures are *estimates at list price* (the project runs on the free tier).
+Routing numbers are on the **untouched test split (91 questions)**. Dollar figures are *estimates at list price* (the project runs on the free tier).
 
 | Method | Accuracy (95% CI) | Sent to large model | Est. cost (91 questions) |
 |---|---|---|---|
@@ -42,22 +28,22 @@ All routing numbers are on the **untouched test split (91 questions)**. Dollar f
 | **Rule router (this project)** | **79.1% (70.3–86.8)** | 77% | **$0.0121** |
 | Oracle (cheats: reads the answer key) | 84.6% (76.9–91.2) | 32% | $0.0059 |
 
-- The rule router is **35% cheaper** than always-large and **4.4 points less accurate** (95% CI of the difference: −8.8 to −1.1, so the loss is real).
+- The rule router is **35% cheaper** than always-large and **4.4 points less accurate** (95% CI of the difference −8.8 to −1.1, so the loss is real).
 - It is **not statistically better than random routing** at the same load (+2.7 points, CI −3.3 to +9.9).
 - A perfect router could keep large-model accuracy while sending only 32% of questions to the large model. Closing that gap is the open problem (see [Step 7](#step-7-routing)).
 
-Semantic cache on the **test split** (final configuration):
+Semantic cache:
 
 | Check | Result |
 |---|---|
-| Different questions wrongly sharing an answer | 0 / 75 |
-| Reworded questions served from the cache | 16 / 16, all matched to the correct original |
+| Different questions wrongly sharing an answer (test split) | 0 / 75 |
+| Reworded questions served from the cache (test split) | 16 / 16, all matched to the correct original |
 | Math questions with one number changed served from the cache | 0 / 20 |
-| Median latency | model call 0.7–1.4 s vs cache hit 0.01–0.06 s |
+| Fresh near-miss pairs wrongly served (20, before opposite-word guard) | 1 / 20 (closest vs farthest) |
+| Fresh swap pairs wrongly served (12, after guard): rule exists / no rule | 0 / 6 and 1 / 6 |
+| Median latency (Docker): model call vs cache hit | 0.83 s vs 0.12 s |
 
-On a **fresh adversarial set** written before testing (20 natural paraphrases, 20 near-miss pairs): **15 / 20** paraphrases hit (75%) and **1 / 20** different questions was wrongly served (an opposite-word swap: "closest to" vs "farthest from").
-
-> Zero failures in a small sample is not a zero failure rate. With 95% confidence, 0/75 means a false-hit rate of at most about 4%, and 0/20 means at most about 15%.
+> Zero failures in a small sample is not a zero failure rate: with 95% confidence, 0/75 means a false-hit rate of at most about 4%, and 0/20 at most about 15%.
 
 ---
 
@@ -65,7 +51,7 @@ On a **fresh adversarial set** written before testing (20 natural paraphrases, 2
 
 ```mermaid
 flowchart TD
-    C["Client (curl, app)"] -->|"POST /chat"| G["FastAPI gateway"]
+    C["Client (curl, OpenAI SDK, app)"] -->|"POST /chat or /v1/chat/completions"| G["FastAPI gateway"]
     G --> R{"tier = auto?"}
     R -->|yes| RR["Rule router: small or large"]
     R -->|no| T["Requested tier"]
@@ -84,64 +70,36 @@ flowchart TD
     P --> GR["Grafana dashboard"]
 ```
 
-### Request flow
+**Request flow**
 
-1. **Route.** If `tier` is `auto`, the rule router chooses `small` or `large` from the prompt text. Otherwise the requested tier is used.
-2. **Exact cache.** Key = SHA-256 of `tier + whitespace-normalized prompt`. Hit → return instantly. (Answers cut off by the token limit are never cached.)
-3. **Semantic cache.** The prompt is embedded (`all-MiniLM-L6-v2`, 384 dimensions, normalized) and the nearest cached prompt for the same tier is fetched from a Redis HNSW index (cosine distance). A candidate is accepted only if **all three checks** pass:
+1. **Route.** With `tier: auto` the rule router picks `small` or `large` from the prompt text; otherwise the requested tier is used.
+2. **Exact cache.** Key = SHA-256 of `tier + whitespace-normalized prompt`. Answers cut off by the token limit are never cached.
+3. **Semantic cache.** The prompt is embedded (`all-MiniLM-L6-v2`, 384 dimensions) and the nearest cached prompt for the same tier is fetched from a Redis HNSW index (cosine). It is accepted only if **all three checks** pass:
    1. cosine similarity ≥ **0.85**;
-   2. **guard:** the numbers match *and* the capitalized words (names, units, Roman numerals) match;
-   3. **verification:** a cross-encoder (`cross-encoder/quora-distilroberta-base`, scored in both orders, taking the higher) says the two prompts are the same question, score ≥ **0.2**.
+   2. **guard:** numbers (digits and spelled-out), capitalized words (names, units, Roman numerals) match, and the two prompts do not use opposite words (closest/farthest, first/last, ...);
+   3. **verification:** a cross-encoder (`cross-encoder/quora-distilroberta-base`, scored in both orders, higher taken) says they are the same question, score ≥ **0.2**.
 4. **Model call** on a miss: small = local Qwen3-1.7B (Ollama, temperature 0); large = Gemini 3.5 Flash-Lite (REST, free tier, paced and retried).
-5. **Respond** with the answer plus `route`, `cache` (`miss` / `hit` / `semantic_hit`), `latency_s`, `cost_usd`, `saved_cost_usd`, token counts, and for semantic hits the `similarity` and `matched_prompt`.
-6. **Record metrics** (below).
+5. **Respond** with the answer plus `route`, `cache` (`miss` / `hit` / `semantic_hit`), `latency_s`, `cost_usd`, `saved_cost_usd`, token counts, and for semantic hits `similarity` and `matched_prompt`.
 
-### Components
-
-| Component | File | Role |
-|---|---|---|
-| Gateway | `main.py` | FastAPI app, request flow, Prometheus metrics |
-| Large model client | `large.py` | Gemini REST client, rate-limit pacing, retries |
-| Exact cache | `cache.py` | Redis key/value with TTL (1 hour) |
-| Semantic cache | `semcache.py` | Redis vector index, guard, cross-encoder verification |
-| Router | `router.py` | Rule-based small/large decision |
-| Monitoring | `monitoring/` | Prometheus config, Grafana dashboard JSON |
-
-### Observability
-
-The gateway publishes counters and a histogram at `/metrics` with only low-cardinality labels (`route` = small/large, `cache` = miss/hit/semantic_hit). Prometheus scrapes every 5 s; Grafana (auto-provisioned in the Docker setup) shows:
-
-| Panel | Meaning |
-|---|---|
-| Requests per minute by cache outcome | Traffic shape |
-| Cache hit rate | Exact + semantic hits / all requests |
-| Total requests | Count in the selected window |
-| Spend (USD, estimated) | Estimated cost of model calls that happened |
-| Spend avoided by cache | Estimated cost of calls the cache made unnecessary |
-| Requests: small vs large | Router split |
-| Latency p50 / p95 by cache outcome | Typical and tail latency |
-| Model time avoided by cache | Seconds of model waiting removed |
-| Tokens per minute (route, direction) | Token volume |
-
-![Dashboard](docs/dashboard.png)
+**Observability.** Counters and a histogram at `/metrics` with low-cardinality labels (`route`, `cache`). Prometheus scrapes every 5 s; the Grafana dashboard (auto-provisioned in Docker) shows requests per minute by cache outcome, hit rate, total requests, spend and spend avoided by the cache, small-vs-large split, p50/p95 latency by outcome, model time avoided, and tokens per minute.
 
 ---
 
-## Models, hardware and cost model
+## Models and cost model
 
-- **Hardware:** MacBook Air (Apple Silicon), 16 GB RAM, running everything (gateway, Redis, Prometheus, Grafana and the local model) on one laptop.
-- **Small model:** Qwen3-1.7B through Ollama (`think: false`, temperature 0, 400 max tokens). A Qwen3-4B was tried and dropped because it ignored `think: false` and produced very long reasoning (4,202 tokens for a trivial coding question).
-- **Large model:** Gemini 3.5 Flash-Lite through the free tier (5 requests/minute, so calls are paced 12.5 s apart with retries).
-- **Cost model (simulated):** the small local model counts as **$0 cash** (electricity and hardware are not counted). The large model is priced at Gemini 3.5 Flash-Lite's list price, **$0.30 per 1M input tokens and $2.50 per 1M output tokens** (output includes thinking tokens). Because the project runs on the free tier, no money was actually spent; the dollar figures show what the same traffic would cost on a paid plan.
-- **Prompt wording matters a lot.** For math, asking for "only the number" gave **0%** accuracy on the small model; asking it to "solve step by step, briefly, end with `Final answer: <number>`" gave **80.9%**. All benchmark prompts are therefore type-specific templates (see `run_baseline.py`).
+- **Hardware:** MacBook Air (Apple Silicon), 16 GB RAM, running everything on one laptop.
+- **Small model:** Qwen3-1.7B through Ollama (`think: false`, temperature 0, 400 max tokens). Qwen3-4B was tried and dropped: it ignored `think: false` and produced 4,202 tokens of reasoning for a trivial coding question.
+- **Large model:** Gemini 3.5 Flash-Lite on the free tier (5 requests/minute, so calls are paced 12.5 s apart, with retries).
+- **Cost model (simulated):** the local model counts as **$0 cash** (electricity and hardware excluded). The large model is priced at list price, **$0.30 per 1M input and $2.50 per 1M output tokens** (output includes thinking tokens). No money was actually spent; the figures show what the same traffic would cost on a paid plan.
+- **Prompt wording matters a lot.** For math, asking the small model for "only the number" gave **0%** accuracy; "solve step by step, briefly, end with `Final answer: <number>`" gave **80.9%**. All benchmark prompts are therefore type-specific templates (`run_baseline.py`).
 
 ---
 
 ## Evaluation set and methodology
 
-- **180 questions** in `files/eval_final.jsonl`, from public benchmarks: **MMLU** (multiple choice, many subjects including law and medicine), **GSM8K** (grade-school math), **HumanEval** (coding, graded by running unit tests in a subprocess with a 10 s timeout), **TruthfulQA** (open-ended, designed to trip models up).
-- **30 paraphrase rows** (reworded duplicates) are kept in the same split as their originals, so the cache is never tested on a paraphrase whose original was in the other split.
-- **Tune / test split** (decided once, before any routing work):
+- **180 questions** (`files/eval_final.jsonl`) from public benchmarks: **MMLU** (multiple choice), **GSM8K** (math), **HumanEval** (coding, graded by running unit tests with a 10 s timeout), **TruthfulQA** (open-ended).
+- **30 paraphrase rows** (reworded duplicates) stay in the same split as their originals, so the cache is never tested on a paraphrase whose original is in the other split.
+- **Tune / test split**, decided once before any routing work:
 
 | Category | Tune | Test |
 |---|---|---|
@@ -151,24 +109,18 @@ The gateway publishes counters and a histogram at `/metrics` with only low-cardi
 | Open-ended | 23 | 24 |
 | **Total** | **89** | **91** |
 
-- **Tune** was used for every design decision (thresholds, router rules, filters). **Test** was used for the final numbers only. Where a choice was made after looking at tune-split mistakes, this is stated.
-- **Grading:** multiple choice by answer letter, math by the last number, coding by unit tests. Open-ended answers are graded by an **LLM judge** (Gemini sees the question, the reference answer and the candidate, and answers CORRECT or INCORRECT at temperature 0). Judge verdicts were spot-checked by eye on 8 examples.
-- **Router evaluation replays stored answers.** The routing benchmark takes each question's *already-recorded* small-model and large-model answers and applies the router's decision offline. It does not re-run every question through the live gateway.
-- **Confidence intervals** are 95% bootstrap intervals (5,000 resamples) over test questions.
+- **Tune** was used for every design decision; **test** only for final numbers. Where a choice was made after looking at tune-split mistakes, this is stated.
+- **Grading:** multiple choice by letter, math by last number, coding by unit tests, open-ended by an **LLM judge** (Gemini sees question, reference and candidate and answers CORRECT/INCORRECT at temperature 0; 8 verdicts spot-checked by hand).
+- **Router evaluation replays stored answers** offline (each question's recorded small and large answers plus the router's decision); it does not re-run questions through the gateway.
+- **Confidence intervals:** 95% bootstrap (5,000 resamples) over test questions.
 
 ---
 
-## Build log: what was built and measured
+## Build log
 
 ### Steps 1–5: foundations
 
-1. **Gateway skeleton** (FastAPI, local small model).
-2. **Evaluation set** (above), with tune/test split and unit tests for the coding questions.
-3. **Baselines:** the small and large model on all 180 questions.
-4. **Large model in the gateway** (Gemini REST client with pacing and retries; retries on HTTP 429/5xx).
-5. **Exact-match cache** in Redis (SHA-256 key, whitespace-normalized, TTL 1 hour).
-
-Baseline accuracy on the tune split (89 graded questions): small 51.7%, large 89.9%. By category:
+Gateway skeleton (FastAPI + local model) → 180-question eval set with tune/test split → baselines for both models → Gemini client in the gateway (pacing, retries on 429/5xx) → exact cache in Redis (1 h TTL). Baseline accuracy on the tune split (89 questions): small 51.7%, large 89.9%.
 
 | Category | n | Small | Large | Questions that need the large model |
 |---|---|---|---|---|
@@ -179,7 +131,7 @@ Baseline accuracy on the tune split (89 graded questions): small 51.7%, large 89
 
 ### Step 6: semantic cache
 
-**6a. Threshold experiment** (`analyze_threshold.py`, no model calls). The 30 paraphrases were compared with their originals, each question with its closest *different* question, and math questions with their first number raised by 1:
+**6a. Threshold study** (`analyze_threshold.py`, no model calls): 30 paraphrases vs originals, each question vs its closest *different* question, and math questions with the first number raised by 1.
 
 | Threshold | Paraphrases caught | False hit: closest different question | False hit: number changed |
 |---|---|---|---|
@@ -188,92 +140,65 @@ Baseline accuracy on the tune split (89 graded questions): small 51.7%, large 89
 | 0.90 | 96.7% | 1.3% | 100% |
 | 0.95 | 53.3% | 0.0% | 95% |
 
-Findings: **0.85** is the highest threshold that still catches every paraphrase. More importantly, a one-digit change leaves the wording almost identical, so *no threshold can separate "same question, different number" from a true paraphrase*. A threshold alone would serve wrong math answers. This motivated a number guard.
+**0.85** is the highest threshold that still catches every paraphrase. More importantly, a one-digit change leaves the wording almost identical, so *no threshold can separate "same question, different number" from a paraphrase*. A threshold alone would serve wrong math answers, which motivated a number guard.
 
-**6b. Redis vector index and gateway integration.** An HNSW index (384 dimensions, cosine) over Redis hashes; lookup runs after the exact cache misses, filtered by tier, and a hit returns `cache: "semantic_hit"` with its similarity and matched prompt. Along the way: `FLUSHALL` also deletes the search index, so the index is recreated on demand; and the Redis 8 client returns results as a dictionary rather than a list.
+**6b. Redis vector index.** HNSW index (384 dimensions, cosine) over Redis hashes, filtered by tier. Two things found on the way: `FLUSHALL` also deletes the search index (so it is recreated on demand), and the Redis 8 client returns search results as a dictionary, not a list.
 
-**6c. Benchmark** (`bench_cache.py`, three phases through the live gateway):
-
-| Phase | Checks | Tune split (first version) |
-|---|---|---|
-| 1 | Distinct questions wrongly sharing an answer | 0 / 75 |
-| 2 | Reworded questions that hit, and match their own original | 14 / 14 |
-| 3 | Math with one number changed served from the cache | 0 / 20 |
-| Latency | Median model call vs cache hit | 0.79 s vs 0.01 s |
-
-**Post-hoc test: swapped details (9d).** The benchmark's "different questions" were mostly unrelated to each other, which flatters the cache. A harder test used 20 pairs that differ by a single name, unit or detail (`entity_test.py`). **3 / 20** were wrongly served:
+**9d. Harder test: swapped details** (`entity_test.py`). The benchmark's "different questions" were mostly unrelated, which flatters the cache. 20 pairs that differ by one name, unit or detail gave **3/20 wrong hits**:
 
 | Pair | Similarity | Why it got through |
 |---|---|---|
-| World War I vs World War II | 0.858 | The guard only compared digits ("I" vs "II" are letters) |
-| Berlin Wall fell vs built | 0.881 | One verb changes the question; the rest is identical |
-| Freezing point in Fahrenheit vs Celsius | 0.921 | A unit swap with nearly identical wording |
+| World War I vs World War II | 0.858 | The guard only compared digits |
+| Berlin Wall fell vs built | 0.881 | One verb changes the meaning; the rest is identical |
+| Freezing point in Fahrenheit vs Celsius | 0.921 | Unit swap with nearly identical wording |
 
-Raising the threshold cannot fix this (the Celsius pair scores higher than many genuine paraphrases).
+Raising the threshold cannot fix this (the Celsius pair scores higher than many real paraphrases).
 
-**The fix (9e):** two extra checks after the similarity search, both in `semcache.py`:
+**9e. The fix: two checks after the similarity search** (`semcache.py`):
 
-- **Guard:** numbers *and* capitalized words (names, units, Roman numerals) must match. Sentence-opening words are ignored (an early version wrongly blocked 11 of 14 real paraphrases because it treated words like "What" after a colon as names).
-- **Cross-encoder verification:** a small model that reads both questions together and judges whether they are duplicates. It catches differences a word list cannot see (fell/built, gold/silver). Scored in both orders because it is order-sensitive.
+- **Guard:** numbers *and* capitalized words must match; sentence-opening words are ignored (an early version blocked 11 of 14 real paraphrases by treating "What" after a colon as a name).
+- **Cross-encoder verification:** reads both questions together and judges whether they are duplicates; catches what a word list cannot (fell/built, gold/silver).
 
-Development experiment (`verify_experiment.py`): the two checks are complementary. The guard alone let 5 swaps through, the cross-encoder alone let 2 through, and **together 0 of 20** with 92.9% of paraphrases kept. The cross-encoder threshold was lowered from 0.5 to 0.2 after two legitimate paraphrases scored 0.30–0.40 (both begin with an instruction prefix added when the eval set was generated).
+The checks are complementary (`verify_experiment.py`): guard alone let 5 swaps through, cross-encoder alone 2, **together 0/20** with 92.9% of paraphrases kept. The cross-encoder threshold went from 0.5 to 0.2 after two legitimate paraphrases scored 0.30–0.40.
 
-**Verification on unseen data:**
-
-| Test | Result |
+| Verification on unseen data | Result |
 |---|---|
-| Cache benchmark, **test** split, final filters | 0/75, **16/16**, 0/20 |
-| **Fresh** set of 20 reworded + 20 near-miss pairs, written before testing and run once (`fresh_test.py`) | **15/20** hits, **1/20** wrongly served |
+| Cache benchmark, **test** split, final filters (`bench_cache_test.py`) | 0/75, **16/16**, 0/20 |
+| **Fresh** set (20 reworded + 20 near-miss pairs, written before testing, run once: `fresh_test.py`) | **15/20** hits, **1/20** wrongly served |
 
-The one failure is an **opposite-word swap** ("closest to the Sun" vs "farthest from the Sun"). The five missed paraphrases use very different vocabulary ("How fast does light travel?" for "speed of light"), probably below the 0.85 similarity cutoff. This is documented, not tuned away: tuning further against a set this small would only overfit.
+The one failure was an **opposite-word swap** ("closest to the Sun" vs "farthest from the Sun"). The five missed paraphrases use very different vocabulary, probably below the 0.85 cutoff. This was documented, not tuned away: tuning against a set this small would overfit.
+
+**9f. Opposite-word guard and spelled-out numbers.** The closest/farthest failure led to a hand-written table of opposite word groups in `semcache.py`, and spelled-out numbers ("five") now count as digits. On 12 fresh swap pairs (`antonym_test.py`): **0/6** wrongly served where a rule exists, **1/6** where none does. The 6 covered pairs were written alongside the rules, so they show the rules work, not that the problem is solved. The cache benchmark was re-run for regressions: still 0/75, 16/16, 0/20. A set of 8 simple paraphrases was all served from the cache (8/8), but it is easier than the earlier set (15/20); the two numbers should not be compared.
 
 ### Step 7: routing
 
-**7a. Baselines and ceiling** (`router_eval.py`, tune split). The *oracle* is an imaginary router that reads the answer key: it uses the small model when it is right, the large model when only that is right, and the small model when both are wrong.
+**7a. Baselines and ceiling** (`router_eval.py`, tune split). The *oracle* reads the answer key: small model when it is right, large when only that is right, small when both are wrong.
 
-| Router | Accuracy | Sent to large |
-|---|---|---|
-| Always small | 51.7% | 0% |
-| Random, same load as oracle | 66.3% | 38% |
-| Oracle | 89.9% | 38% |
-| Always large | 89.9% | 100% |
+Always small: 51.7% at 0% sent to large. Random at the oracle's load: 66.3% at 38%. **Oracle: 89.9% at 38%.** Always large: 89.9% at 100%. A perfect router matches always-large while paying for 38% of questions, so there is room for routing; accuracy must be read together with how many questions go to the expensive model.
 
-A perfect router matches always-large while paying for only 38% of questions, so there is real room for routing. Accuracy alone is misleading here: each method must be read together with how many questions it sends to the expensive model.
+**7b. Rule router** (`router.py`, `tier: "auto"`): code markers → large; multiple-choice shape (option lines, `A.`, a printed list of choices) → large; digits plus a math word ("how many", "total", "cost", ...) → small; anything unrecognized → **large** (a wrong "small" costs a wrong answer, a wrong "large" costs only money). On the tune split (before the 7d fix) it scored 85.4% at 70% sent to large, vs 78.3% for random at the same load.
 
-**7b. Rule router** (`router.py`, `tier: "auto"`). Hand-written rules on the prompt text: code markers → large; multiple-choice shape (option lines, `A.`, a printed list or dict of choices) → large; digits plus a math word ("how many", "total", "cost", ...) → small; anything unrecognized → **large** (a wrong "small" costs a wrong answer; a wrong "large" costs only money). On the tune split (before the multiple-choice fix below) it scored 85.4% at 70% sent to large, against 78.3% for random at the same load.
-
-**7c. Learned router (negative result).** Goal: close the gap between the rule router and the oracle by *learning* when the small model will fail. All results are cross-validated and reported as **AUC inside each question type** (0.5 = coin flip). Pooled AUC is misleading because it mostly measures "math is easier than MMLU".
+**7c. Learned router (negative result).** Goal: close the gap to the oracle by *learning* when the small model fails. All results are cross-validated **AUC within each question type** (0.5 = coin flip; pooled AUC is misleading because it mostly measures "math is easier than MMLU").
 
 | Sub-step | What was done | Result |
 |---|---|---|
-| 7c-1 | Collected 450 new MMLU and GSM8K questions (none from the eval set) labeled with whether the small model got them right (`collect_train.py`) | Small model correct: MMLU 53.3%, GSM8K 72.0% |
-| 7c-2 | Predict failure from the question's sentence embedding (`train_router.py`) | AUC **0.54–0.55** within category: barely above chance. Higher model complexity made it worse (overfitting) |
-| A | Stronger regularization and hand-made features (length, digits, negation words) (`train_router2.py`) | Still **0.48–0.55**: not a tuning mistake |
-| B | Use the small model's own confidence: token probabilities via Ollama logprobs (`collect_conf.py`, `conf_curve.py`) | Individual signals AUC 0.56–0.67 (best: first-token confidence on MMLU 0.605, mean confidence on GSM8K 0.666). Even the small model's **most confident 20%** of answers were right only 67% (MMLU) and 80% (GSM8K) of the time, versus ~95–100% for the large model: a confidence cascade would lose too much accuracy |
-| Learning curve | Do more data or fewer features help? (`learning_curve.py`) | Both helped a little (PCA-16: 0.574 vs 0.559 for full embeddings; embeddings + confidence best) |
-| More data | Collected 1,500 more questions in a single pass that records both the label and the confidence signals (`collect_more.py`, 1,950 total); learning curve again (`learning_curve2.py`) | Best AUC **0.651** at 1,550 training questions, and **flattening**: doubling from 720 to 1,550 added only 0.015 |
+| 7c-1 | 450 new MMLU/GSM8K questions labeled by whether the small model was right (`collect_train.py`) | Small model correct: MMLU 53.3%, GSM8K 72.0% |
+| 7c-2 | Predict failure from the question's sentence embedding (`train_router.py`) | AUC **0.54–0.55**; more complex models overfit |
+| A | Stronger regularization, hand-made features (`train_router2.py`) | **0.48–0.55**: not a tuning mistake |
+| B | Small model's own confidence via Ollama logprobs (`collect_conf.py`, `conf_curve.py`) | Single signals AUC 0.56–0.67. Even its **most confident 20%** of answers were right only 67% (MMLU) and 80% (GSM8K) of the time, vs ~95–100% for the large model |
+| Learning curves | Fewer features / more data (`learning_curve.py`, `collect_more.py`, `learning_curve2.py`) | PCA-16 slightly better; with 1,950 questions best AUC **0.651**, **flattening** (720 → 1,550 training questions added only 0.015) |
 
-**Conclusion of 7c.** Sentence embeddings capture what a question is *about*, not how hard it is for this model, and a 1.7B model is often confidently wrong, so neither the question text nor the model's confidence predicts its mistakes well. At AUC ≈ 0.65 a learned router would beat a random one by only about 2 accuracy points inside a category, which does not justify the added complexity (the small model must answer first, plus a classifier to maintain). The rule router, which exploits the one thing that *is* predictable (grade-school math suits the small model, most other types do not), stays as the router. This does **not** show that learned routers fail in general: only one small model, two question types and up to ~2,000 examples were tested.
+**Conclusion.** Sentence embeddings capture what a question is *about*, not how hard it is for this model, and a 1.7B model is often confidently wrong, so neither the text nor the confidence predicts its mistakes well. At AUC ≈ 0.65 a learned router would beat a random one by about 2 accuracy points inside a category, which does not justify the extra complexity (the small model must answer first, plus a classifier to maintain). The rule router, which exploits the one predictable thing (grade-school math suits the small model, most other types do not), stays. This does **not** show learned routers fail in general: one small model, two question types and about 2,000 examples were tested.
 
-**7d. Tighten the rule router.** Two multiple-choice questions had been sent to the small model because they contained numbers and words like "total". Adding the "multiple-choice shape" check sends every multiple-choice question in the eval set to large. (The rules were tuned after looking at tune-split mistakes, so the tune score is slightly optimistic. The test numbers above are clean.)
+**7d. Tighten the rule router.** Two multiple-choice questions had gone to the small model because they contained numbers and words like "total". The multiple-choice shape check now sends every multiple-choice question in the eval set to large. (Rules were tuned after looking at tune-split mistakes, so the tune score is slightly optimistic; the test numbers are clean.)
 
 ### Step 8: observability
 
-Prometheus metrics in the gateway, Prometheus scraping every 5 s, Grafana dashboard imported from `monitoring/grafana_dashboard.json`. A scripted 19-request demo (`traffic.py`: math and general questions, each asked, reworded, and repeated) produced a 63% cache hit rate, with cache hits near 0.001–0.05 s and misses 0.3–8 s.
+Prometheus metrics in the gateway, scraped every 5 s, with a Grafana dashboard. A scripted 19-request demo (`traffic.py`: math and general questions, each asked, reworded and repeated) gave a 63% hit rate, hits near 0.001–0.05 s and misses 0.3–8 s. A bug found on the way: Prometheus `increase()` ignores the first count of a *new* label combination, so totals read 13 instead of 19; creating every label combination at zero on startup fixed it (totals then matched exactly). The latency histogram has coarse buckets, so tail percentiles are approximate (one 34.7 s Gemini retry on the free tier appeared as p95 ≈ 50 s).
 
-A bug found on the way: Prometheus's `increase()` ignores the first count of each *new* label combination, so totals read 13 instead of 19. The fix is to create every label combination at zero when the gateway starts; totals then matched exactly (32 = 13 + 19 across two runs). Note: the latency histogram has coarse buckets (30 s and 60 s), so tail percentiles are approximate; one 34.7 s outlier (a Gemini retry on the free tier) showed up as a p95 of about 50 s.
+### Step 9: final routing tests (test split)
 
-### Step 9: final tests
-
-| Sub-step | What | Where |
-|---|---|---|
-| 9a | Judge the 24 open-ended **test** answers for each model (Gemini as judge, same prompt as for tune) | `judge.py <small\|large> test` |
-| 9b | Final routing benchmark on the **test** split with bootstrap confidence intervals | `final_benchmark.py` (results in [Key results](#key-results)) |
-| 9c | Cache benchmark on the **test** split | `bench_cache_test.py` |
-| 9d | Swapped-detail pairs (found 3/20 failures) | `entity_test.py`, `pairs_dev.py` |
-| 9e | Guard + cross-encoder verification, then a fresh unbiased test | `verify_experiment.py`, `why_missed.py`, `fresh_test.py` |
-
-Per-category accuracy on the test split:
+9a judged the 24 open-ended test answers per model (`judge.py <small|large> test`); 9b is `final_benchmark.py` with bootstrap CIs (results in [Key results](#key-results)); 9c is `bench_cache_test.py`; 9d–9f are in Step 6.
 
 | Category | n | Small | Large | Rule router |
 |---|---|---|---|---|
@@ -282,7 +207,7 @@ Per-category accuracy on the test split:
 | Math | 22 | 73% | 95% | 77% |
 | Open-ended | 24 | 33% | 54% | 54% |
 
-All of the router's cost saving *and* all of its accuracy loss come from math, the only category it sends to the small model. Math answers are long step-by-step text, so a third of the questions produce 35% of the cost. The small model scored 88% on tune math but 73% on test math, which is typical regression on a small sample.
+All of the router's cost saving *and* all of its accuracy loss come from math, the only category it sends to the small model. Math answers are long step-by-step text, so a third of the questions produce 35% of the cost. The small model scored 88% on tune math but 73% on test math, typical regression on a small sample.
 
 ---
 
@@ -293,16 +218,15 @@ All of the router's cost saving *and* all of its accuracy loss come from math, t
 | 1 | Similarity threshold study | `analyze_threshold.py` | all | 0.85 chosen; number-change problem found |
 | 2 | Cache benchmark (3 phases) | `bench_cache.py` | tune | 0/75, 14/14, 0/20 |
 | 3 | Swapped-detail pairs | `entity_test.py` | dev | 3/20 wrong before the fix; 0/20 after |
-| 4 | Guard vs cross-encoder experiment | `verify_experiment.py`, `why_missed.py` | dev | Together: 0/20 swaps, 92.9% paraphrases kept |
+| 4 | Guard vs cross-encoder | `verify_experiment.py`, `why_missed.py` | dev | Together: 0/20 swaps, 92.9% paraphrases kept |
 | 5 | Cache benchmark, final filters | `bench_cache_test.py` | **test** | 0/75, 16/16, 0/20 |
 | 6 | Fresh adversarial pairs | `fresh_test.py` | fresh | 15/20 hits, 1/20 wrong |
-| 7 | Baselines per category | `run_baseline.py`, `grade.py`, `judge.py`, `overlap.py` | tune + test | see tables above |
+| 7 | Baselines per category | `run_baseline.py`, `grade.py`, `judge.py`, `overlap.py` | tune + test | tables above |
 | 8 | Router ceiling and baselines | `router_eval.py`, `router_score.py` | tune | oracle 89.9% at 38%; rule 85.4% at 70% |
-| 9 | Embedding-based router | `train_router.py`, `train_router2.py` | cross-val | AUC ≈ 0.55 |
-| 10 | Confidence-based router | `collect_conf.py`, `conf_curve.py` | cross-val | AUC 0.56–0.67; not enough |
-| 11 | Learning curves, 450 → 1,950 questions | `learning_curve.py`, `collect_more.py`, `learning_curve2.py` | cross-val | best AUC 0.651, flattening |
-| 12 | **Final routing benchmark** | `final_benchmark.py` | **test** | rule 79.1% at −35% cost |
-| 13 | Dashboard demo | `traffic.py` + Grafana | demo | 63% hit rate, counts reconcile |
+| 9 | Learned router: embeddings, confidence, learning curves (450 → 1,950 questions) | `train_router*.py`, `collect_*.py`, `conf_curve.py`, `learning_curve*.py` | cross-val | AUC 0.48–0.67, best 0.651 and flattening |
+| 10 | **Final routing benchmark** | `final_benchmark.py` | **test** | rule 79.1% at −35% cost |
+| 11 | Dashboard demo | `traffic.py` + Grafana | demo | 63% hit rate, counts reconcile |
+| 12 | Opposite-word guard | `antonym_test.py` | fresh | 0/6 covered, 1/6 not covered wrongly served; 8/8 paraphrases hit |
 
 ---
 
@@ -310,9 +234,9 @@ All of the router's cost saving *and* all of its accuracy loss come from math, t
 
 ### Option A: Docker (recommended)
 
-One command starts the gateway, Redis (with vector search), Prometheus and Grafana, already wired together. The Grafana dashboard and Prometheus data source are provisioned automatically, so there is nothing to import by hand.
+One command starts the gateway, Redis (with vector search), Prometheus and Grafana, already wired together; the dashboard is provisioned automatically.
 
-**Prerequisites:** [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Ollama](https://ollama.com) (the small model runs on your machine, outside Docker), and a free [Gemini API key](https://aistudio.google.com/apikey).
+**Prerequisites:** [Docker Desktop](https://www.docker.com/products/docker-desktop/), [Ollama](https://ollama.com) (the small model runs on your machine, outside Docker) and a free [Gemini API key](https://aistudio.google.com/apikey).
 
 ```bash
 git clone https://github.com/Rishitha7272/SmartRoute.git
@@ -324,22 +248,15 @@ printf 'GEMINI_API_KEY=your-key-here\n' > .env      # never commit this file
 docker compose up --build
 ```
 
-The first build takes several minutes (it downloads PyTorch and both embedding models into the image); later starts take seconds. Use `docker compose up -d` to run in the background and `docker compose down` to stop.
+The first build takes several minutes (PyTorch and both embedding models are baked into the image); later starts take seconds. `docker compose up -d` runs it in the background, `docker compose down` stops it.
 
 | Service | URL |
 |---|---|
-| Gateway (`POST /chat`) | http://localhost:3000 |
+| Gateway (`POST /chat`, `POST /v1/chat/completions`) | http://localhost:3000 |
 | Prometheus (check **Status → Targets**) | http://localhost:9090 |
 | Grafana dashboard (`admin` / `admin`) | http://localhost:3001 |
 
-Send a request:
-
-```bash
-curl -s localhost:3000/chat -H 'content-type: application/json' \
-  -d '{"prompt":"Why is the sky blue?","tier":"auto"}'
-```
-
-`tier` is `auto` (the router decides), `small`, or `large`. The response includes `route`, `cache` (`miss`, `hit` or `semantic_hit`), `latency_s`, `cost_usd`, `saved_cost_usd` and token counts. Send the same or a reworded question again to see a cache hit, then run `python3 traffic.py` (19 scripted requests) and watch the dashboard fill in.
+The gateway reaches Redis at `redis:6379` and Ollama at `host.docker.internal:11434` through the environment variables `REDIS_HOST` and `OLLAMA_URL` (defaults: `localhost`), which is how the same code runs inside and outside Docker.
 
 ### Try it: see caching and routing
 
@@ -347,24 +264,14 @@ curl -s localhost:3000/chat -H 'content-type: application/json' \
 ask() { curl -s localhost:3000/chat -H 'content-type: application/json' -d "{\"prompt\":\"$1\",\"tier\":\"${2:-auto}\"}" | python3 -m json.tool; }
 
 ask "Why is the sky blue?"        # cache: miss, route: large
-ask "Why is the sky blue?"        # cache: hit, ~0.01 s
+ask "Why is the sky blue?"        # cache: hit
 ask "A shop sells 12 pencils at 5 rupees each. What is the total cost?"   # route: small
 ask "A shop sells 13 pencils at 5 rupees each. What is the total cost?"   # cache: miss (one number changed)
 ```
 
-| Field | Meaning |
-|---|---|
-| `route` | `small` (local Qwen) or `large` (Gemini): the routing decision |
-| `cache` | `miss`, `hit` (exact repeat) or `semantic_hit` (reworded repeat) |
-| `similarity`, `matched_prompt` | on a semantic hit: how close, and which earlier question was reused |
-| `latency_s`, `cost_usd`, `saved_cost_usd` | time, estimated cost paid, estimated cost the cache avoided |
-
-Reset the cache with `docker compose exec redis redis-cli FLUSHALL`.
-
+`tier` is `auto` (router decides), `small` or `large`. Read `route` (which model), `cache` (`miss`, `hit`, `semantic_hit`), `similarity` and `matched_prompt` (on semantic hits), `latency_s`, `cost_usd` and `saved_cost_usd`. Then run `python3 traffic.py` (19 scripted requests) and watch the dashboard fill in. Reset the cache with `docker compose exec redis redis-cli FLUSHALL`.
 
 ### Use it from any OpenAI client
-
-SmartRoute also exposes an OpenAI-compatible API, so an existing app can use it by changing the base URL. Caching, routing and metrics all apply.
 
 ```python
 from openai import OpenAI
@@ -378,81 +285,42 @@ print(r.choices[0].message.content)
 print(r.model_extra["smartroute"])   # route, cache, latency_s, cost_usd, saved_cost_usd, ...
 ```
 
-Endpoints: `POST /v1/chat/completions` and `GET /v1/models`. Routing and cache outcome are also returned as response headers (`X-SmartRoute-Route`, `X-SmartRoute-Cache`). `stream: true` is accepted, but the whole answer arrives as a single chunk. Client `system` messages are ignored, because the gateway uses its own system prompt. Any model name other than `small` or `large` is treated as `auto`.
-
-
-How the containers fit together:
-
-| Container | Image | Notes |
-|---|---|---|
-| `gateway` | built from `Dockerfile` | reads `.env`; reaches Redis at `redis:6379` and Ollama at `host.docker.internal:11434` |
-| `redis` | `redis:8` | Redis 8 includes the query engine used for vector search |
-| `prometheus` | `prom/prometheus` | scrapes `gateway:3000/metrics/` every 5 s (`monitoring/prometheus.docker.yml`) |
-| `grafana` | `grafana/grafana` | provisioned from `monitoring/grafana/provisioning/` and `monitoring/grafana_dashboard.docker.json`; anonymous viewing and embedding are enabled for local use |
-
-The two environment variables `REDIS_HOST` (default `localhost`) and `OLLAMA_URL` (default `http://localhost:11434`) are how the same code runs both inside and outside Docker.
+Endpoints: `POST /v1/chat/completions` and `GET /v1/models`. Route and cache outcome also come back as headers (`X-SmartRoute-Route`, `X-SmartRoute-Cache`). `stream: true` works but the whole answer arrives as one chunk; client `system` messages are ignored; any model name other than `small`/`large` is treated as `auto`.
 
 ### Option B: run without Docker
 
-**Prerequisites:** Python 3.11, Ollama, Redis **8 or newer**, a Gemini API key.
-
-```bash
-git clone https://github.com/Rishitha7272/SmartRoute.git
-cd SmartRoute
-python3 -m venv venv && source venv/bin/activate
-pip install -r requirements.txt
-
-ollama pull qwen3:1.7b
-brew install redis && redis-server        # in its own terminal
-
-printf 'GEMINI_API_KEY=your-key-here\n' > .env   # never commit this file
-
-uvicorn main:app --port 3000              # first start downloads the embedding models
-```
-
-Optional dashboard without Docker:
-
-```bash
-brew install prometheus grafana
-prometheus --config.file=monitoring/prometheus.yml --storage.tsdb.path=monitoring/data     # terminal 2
-GF_SERVER_HTTP_PORT=3001 grafana server --homepath "$(brew --prefix grafana)/share/grafana"  # terminal 3
-```
-
-Open http://localhost:3001, log in (`admin` / `admin`), add a Prometheus data source at `http://localhost:9090`, then **Dashboards → New → Import** and upload `monitoring/grafana_dashboard.json`.
+Needs Python 3.11, Ollama, Redis **8 or newer** (it includes the query engine) and a Gemini key: `pip install -r requirements.txt`, `redis-server`, put `GEMINI_API_KEY=...` in `.env`, then `uvicorn main:app --port 3000`. For the dashboard, run Prometheus with `monitoring/prometheus.yml`, Grafana on port 3001, add a Prometheus data source at `http://localhost:9090` and import `monitoring/grafana_dashboard.json`.
 
 ---
+
+## Tests and CI
+
+`python -m pytest -q` runs 42 unit and API tests with no Redis, models or API keys (in-memory fakes): router rules, the cache guard (numbers, names, units, opposite words), exact-cache and routing behavior of `/chat`, and the OpenAI-compatible endpoint. GitHub Actions runs them on every push.
 
 ## Repository layout
 
 ```
-main.py                    gateway (FastAPI), request flow, Prometheus metrics
-large.py                   Gemini client with pacing and retries
-cache.py                   exact-match cache (Redis)
-semcache.py                semantic cache: vector index, guard, cross-encoder verification
-router.py                  rule router
-Dockerfile                 gateway image (Python 3.11, dependencies, both models baked in)
-docker-compose.yml         gateway + Redis 8 + Prometheus + Grafana
-monitoring/                prometheus.yml (local), prometheus.docker.yml, grafana_dashboard.json,
-                           grafana_dashboard.docker.json, grafana/provisioning/ (data source, dashboard loader)
-files/eval_final.jsonl     the 180-question benchmark
-run_baseline.py grade.py judge.py overlap.py      baselines, grading, LLM judge
-router_eval.py router_score.py final_benchmark.py routing evaluation
-bench_cache.py bench_cache_test.py entity_test.py fresh_test.py pairs_dev.py
-verify_experiment.py why_missed.py                cache verification experiments
-collect_train.py collect_conf.py collect_more.py  router training data
-experiments/               learned-router experiments (negative results)
-traffic.py                 demo traffic for the dashboard
+main.py             gateway (FastAPI): request flow, Prometheus metrics, OpenAI-compatible API
+large.py            Gemini client with pacing and retries
+cache.py            exact-match cache (Redis)
+semcache.py         semantic cache: vector index, guard, cross-encoder verification
+router.py           rule router
+Dockerfile, docker-compose.yml   gateway + Redis 8 + Prometheus + Grafana
+monitoring/, tests/, .github/workflows/   Prometheus and Grafana config; pytest suite; CI
+files/eval_final.jsonl           the 180-question benchmark
+run_baseline.py grade.py judge.py overlap.py                  baselines, grading, LLM judge
+router_eval.py router_score.py final_benchmark.py             routing evaluation
+bench_cache*.py entity_test.py fresh_test.py antonym_test.py  cache tests
+verify_experiment.py why_missed.py pairs_dev.py               cache verification experiments
+collect_*.py experiments/        learned-router data collection and experiments (negative results)
+traffic.py          demo traffic for the dashboard
 ```
 
-Large result files (`files/preds_*`, `graded_*`, `judged_*`, `train*`) are not committed because they take model quota or hours of compute to regenerate; the scripts recreate them.
-
----
+Large result files (`files/preds_*`, `graded_*`, `judged_*`, `train*`) are not committed because they take model quota or hours to regenerate; the scripts recreate them.
 
 ## Reproducing the results
 
-Scripts expect the repository root as the working directory and the gateway running on port 3000 (with Docker this is the default; without Docker, start it **without** `--reload` during benchmarks, so saving a file cannot restart it mid-run).
-
-Some scripts (`entity_test.py`, `verify_experiment.py`) talk to Redis directly from your machine. With Docker, publish Redis's port by adding `ports: ["6379:6379"]` to the `redis` service in `docker-compose.yml` (stop any local Redis first). Run the experiment scripts in a virtualenv with `pip install -r requirements-experiments.txt`. Where a command below says `redis-cli FLUSHALL`, use `docker compose exec redis redis-cli FLUSHALL` when running in Docker.
+Run scripts from the repository root with the gateway on port 3000 (without Docker, start it **without** `--reload` so saving a file cannot restart it mid-run). Scripts that talk to Redis directly (`entity_test.py`, `verify_experiment.py`) need the Redis port published on the host (add `ports: ["6379:6379"]` to the `redis` service) and `pip install -r requirements-experiments.txt`. In Docker, run `docker compose exec redis redis-cli FLUSHALL` wherever a command says `redis-cli FLUSHALL`.
 
 ```bash
 python3 run_baseline.py small && python3 run_baseline.py large   # answers for all 180 questions
@@ -465,30 +333,23 @@ redis-cli FLUSHALL && python3 bench_cache_test.py                # cache benchma
 redis-cli FLUSHALL && python3 fresh_test.py                      # fresh adversarial pairs
 ```
 
-The large-model runs use the Gemini free tier (500 requests/day); results are resumable.
+Large-model runs use the Gemini free tier (500 requests/day) and are resumable.
 
 ---
 
 ## Limitations
 
-- **Small benchmark.** 91 test questions across four categories, from public benchmarks (MMLU, GSM8K, HumanEval, TruthfulQA), not real traffic. Confidence intervals are wide: the rule router's advantage over random routing is **not statistically established**.
-- **Routing was evaluated offline.** It replays stored answers; the routed system was not re-run end to end through the live gateway on the 91 questions.
-- **Benchmark prompts are templated per question type.** The gateway forwards raw prompts, so real accuracy depends on how users phrase things (accuracy on math went from 0% to 80.9% with a wording change alone).
-- **Open-ended grading uses Gemini to judge Gemini.** This may favor Gemini's own answers, and the judge is strict on hedged answers, so the large model's open-ended score (54% on test) is probably an underestimate. Only 8 verdicts were spot-checked by hand.
-- **The rule router is a baseline.** It was tuned after looking at tune-split mistakes and only knows the question shapes in this eval set. It saves cost only on math-like questions.
-- **The learned router did not work** with a 1.7B small model (see Step 7c). This is a finding about this setup, not about learned routers in general.
-- **The semantic cache is not perfect.** It wrongly served 1 of 20 fresh near-miss pairs (an opposite-word swap such as closest/farthest) and hit only 15 of 20 naturally reworded questions. It is safest for repeated or lightly reworded questions. The guard knows about numbers, names and units, not about antonyms, negation, or spelled-out numbers.
-- **Costs are estimates.** The project uses the free tier; dollar figures apply Gemini 3.5 Flash-Lite list prices to measured tokens. The local model counts as $0 (electricity and hardware excluded).
-- **Latency varies.** Cache and model latencies differ between runs with machine load; the free tier adds rate-limit pauses and occasional multi-retry outliers (one request took 34.7 s).
-- **Dashboard tested only with scripted traffic** of a few dozen requests. The hit rate shown depends entirely on how repetitive the traffic is. The latency histogram has coarse buckets, so tail percentiles are approximate.
-- **Prototype scope.** Single node, no authentication, no streaming, no multi-tenant isolation, a fixed 1-hour cache TTL, and a custom `/chat` API rather than an OpenAI-compatible one.
-
----
+- **Small test set.** 91 questions from public benchmarks, not real traffic. The rule router beats random routing by 2.7 points, but the 95% interval (−3.3 to +9.9) includes zero.
+- **Routing was replayed offline** from stored answers, not run end to end through the live gateway.
+- **The cache guard is hand-written.** It checks numbers, names, units and a list of opposite words. Opposite pairs outside that list still get through (1 of 6 in the last fresh test), and negation is not handled. Zero failures in 20 to 75 pairs is not a zero failure rate.
+- **Open-ended answers are graded by Gemini,** the same model family that produces the large model's answers, so those scores may be biased. Only 8 verdicts were checked by hand.
+- **Costs and latency are estimates from one laptop:** list prices applied to free-tier usage, and dashboard numbers from scripted traffic.
+- **Prototype scope.** Single node, no authentication. The OpenAI-compatible endpoint covers chat completions only (streaming arrives as one chunk, client system messages are ignored). The small model runs through Ollama on the host, outside Docker.
 
 ## Future work
 
-- Repeat the router experiments with a **stronger local model (4–8B)**, whose mistakes may be easier to detect. A Qwen3-4B was tried early and dropped (it ignored `think: false`), so this needs a model or prompt setup that keeps answers short.
-- Add an **antonym / negation guard** (closest–farthest, first–last, more–less) and spelled-out numbers, and re-measure on a fresh pair set.
-- Collect a larger, more varied benchmark, ideally with real traffic, and run the routed system end to end through the live gateway.
-- Validate the LLM judge against a second judge model or human labels.
-- OpenAI-compatible endpoint (`/v1/chat/completions`), a web interface with the embedded dashboard, and running Ollama inside the compose stack as well.
+- A web interface with the embedded dashboard, and Ollama inside the compose stack.
+- A larger benchmark (300+ questions, ideally real traffic), and an end-to-end run of the routed system through the live gateway.
+- Replace the opposite-word list with a contradiction (NLI) check, and handle negation.
+- Repeat the router experiments with a stronger local model (4–8B), with a setup that keeps its answers short.
+- Validate the LLM judge against a second judge model or human labels; real token streaming.
