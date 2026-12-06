@@ -10,7 +10,7 @@ An LLM gateway that sits between an application and its language models and cuts
 
 Every request is measured (tokens, latency, estimated cost, cache outcome) and exported to **Prometheus** and **Grafana**. An **OpenAI-compatible API** lets existing apps use it by changing one URL.
 
-It is a working prototype evaluated on a 180-question benchmark. The project is as much about **measuring honestly** as building: it includes a negative result (a learned router that did not work) and a cache failure that was found by testing and then fixed. See [Limitations](#limitations).
+It is a working prototype evaluated on a 180-question benchmark plus 900 further questions. The project is as much about **measuring honestly** as building: it includes a cache failure that was found by testing and then fixed, a router mode whose accuracy gain turned out not to be real, and an open-ended test that showed the small model is not good enough there. See [Limitations](#limitations).
 
 ![Dashboard](docs/dashboard.png)
 
@@ -18,19 +18,37 @@ It is a working prototype evaluated on a 180-question benchmark. The project is 
 
 ## Key results
 
-Routing numbers are on the **untouched test split (91 questions)**. Dollar figures are *estimates at list price* (the project runs on the free tier).
+Routing numbers are on the **untouched test split (87 questions)**; 4 open-ended answers could not be judged and are excluded. Dollar figures are *estimates at list price* (the project runs on the free tier; the local model costs $0).
 
-| Method | Accuracy (95% CI) | Sent to large model | Est. cost (91 questions) |
+| Method | Accuracy (95% CI) | Sent to large model | Est. cost (87 questions) |
 |---|---|---|---|
-| Always small (Qwen3-1.7B, local) | 52.7% (42.9–63.7) | 0% | $0 |
-| Always large (Gemini 3.5 Flash-Lite) | 83.5% (75.8–90.1) | 100% | $0.0186 |
-| Random routing, same load as the rule router | 76.4% (68.1–84.6) | 77% | $0.0143 |
-| **Rule router (this project)** | **79.1% (70.3–86.8)** | 77% | **$0.0121** |
-| Oracle (cheats: reads the answer key) | 84.6% (76.9–91.2) | 32% | $0.0059 |
+| Always small (Qwen3-4B-instruct, local) | 74.7% (65.5–83.9) | 0% | $0 |
+| Always large (Gemini 3.5 Flash-Lite) | 83.9% (75.9–90.8) | 100% | $0.0180 |
+| **Rule router, `balanced`** | **83.9% (75.9–90.8)** | 76% | **$0.0115** (−36%) |
+| **Rule router, `saver`** | **86.2% (79.3–93.1)** | 57% | **$0.0099** (−45%) |
+| Oracle (cheats: reads the answer key) | 90.8% (83.9–96.6) | 16% | $0.0028 |
 
-- The rule router is **35% cheaper** than always-large and **4.4 points less accurate** (95% CI of the difference −8.8 to −1.1, so the loss is real).
-- It is **not statistically better than random routing** at the same load (+2.7 points, CI −3.3 to +9.9).
-- A perfect router could keep large-model accuracy while sending only 32% of questions to the large model. Closing that gap is the open problem (see [Step 7](#step-7-routing)).
+- **`balanced`** matches always-large accuracy at 36% lower cost: every question it sends to the small model is one the small model also gets right. Against random routing at the same load it is +2.2 points (CI −2.3 to +6.9), so it is **not statistically better than random**.
+- **`saver`** is 45% cheaper. Its +2.3 points over always-large (CI −3.4 to +8.0) is **not a reliable gain**: it comes from open-ended questions, where 20 test questions happened to favour the small model, while a larger open-ended test (below) shows the opposite. Saver also lowers general-knowledge MCQ accuracy (92% to 84%).
+- A perfect router could keep large-model accuracy while sending only 16% of questions to the large model. Closing that gap is the open problem.
+
+Accuracy by category (test split, n = 20–25 each):
+
+| Category | Small | Large | Router `balanced` | Router `saver` |
+|---|---|---|---|---|
+| Coding | 85% | 95% | 95% | 95% |
+| General-knowledge MCQ | 64% | 92% | 92% | 84% |
+| Math | 91% | 95% | 95% | 95% |
+| Open-ended (n = 20) | 60% | 50% | 50% | 70% |
+
+Where the small model is good enough (separate, larger tests):
+
+| Test | Result |
+|---|---|
+| 800 grade-school questions with answer keys (dev/test split): accuracy of the questions `saver` sends to small | **90%** on dev and on test; 72–75% of questions go to small |
+| … by type: school science MCQ / word problems / elementary-math MCQ | 94% / 85% / 69% (the last goes to large) |
+| 56 hand-written simple questions (arithmetic and basic facts) | 56/56 routed to small, 56/56 correct |
+| 96 open-ended TruthfulQA questions, judged by Gemini: small vs large | **56% vs 72%**; large right only on 24, small right only on 9, so open-ended stays on large |
 
 Semantic cache:
 
@@ -41,7 +59,7 @@ Semantic cache:
 | Math questions with one number changed served from the cache | 0 / 20 |
 | Fresh near-miss pairs wrongly served (20, before opposite-word guard) | 1 / 20 (closest vs farthest) |
 | Fresh swap pairs wrongly served (12, after guard): rule exists / no rule | 0 / 6 and 1 / 6 |
-| Median latency (Docker): model call vs cache hit | 0.83 s vs 0.12 s |
+| Median cache-hit latency (Docker) | 0.12 s |
 
 > Zero failures in a small sample is not a zero failure rate: with 95% confidence, 0/75 means a false-hit rate of at most about 4%, and 0/20 at most about 15%.
 
@@ -61,7 +79,7 @@ flowchart TD
     E -->|miss| S["2. Semantic cache (Redis vector index)"]
     S -->|hit| OUT
     S -->|miss| M{"Route"}
-    M -->|small| Q["Qwen3-1.7B via Ollama (local)"]
+    M -->|small| Q["Qwen3-4B-instruct via Ollama (local)"]
     M -->|large| GM["Gemini 3.5 Flash-Lite (API)"]
     Q --> ST["Store answer in both caches"]
     GM --> ST
@@ -78,20 +96,36 @@ flowchart TD
    1. cosine similarity ≥ **0.85**;
    2. **guard:** numbers (digits and spelled-out), capitalized words (names, units, Roman numerals) match, and the two prompts do not use opposite words (closest/farthest, first/last, ...);
    3. **verification:** a cross-encoder (`cross-encoder/quora-distilroberta-base`, scored in both orders, higher taken) says they are the same question, score ≥ **0.2**.
-4. **Model call** on a miss: small = local Qwen3-1.7B (Ollama, temperature 0); large = Gemini 3.5 Flash-Lite (REST, free tier, paced and retried).
+4. **Model call** on a miss: small = local Qwen3-4B-instruct (Ollama, temperature 0); large = Gemini 3.5 Flash-Lite (REST, free tier, paced and retried).
 5. **Respond** with the answer plus `route`, `cache` (`miss` / `hit` / `semantic_hit`), `latency_s`, `cost_usd`, `saved_cost_usd`, token counts, and for semantic hits `similarity` and `matched_prompt`.
 
 **Observability.** Counters and a histogram at `/metrics` with low-cardinality labels (`route`, `cache`). Prometheus scrapes every 5 s; the Grafana dashboard (auto-provisioned in Docker) shows requests per minute by cache outcome, hit rate, total requests, spend and spend avoided by the cache, small-vs-large split, p50/p95 latency by outcome, model time avoided, and tokens per minute.
 
 ---
 
-## Models and cost model
+## Models, routing modes and cost model
 
 - **Hardware:** MacBook Air (Apple Silicon), 16 GB RAM, running everything on one laptop.
-- **Small model:** Qwen3-1.7B through Ollama (`think: false`, temperature 0, 400 max tokens). Qwen3-4B was tried and dropped: it ignored `think: false` and produced 4,202 tokens of reasoning for a trivial coding question.
+- **Small model:** `qwen3:4b-instruct` through Ollama (`think: false`, temperature 0, 400 max tokens), set with the `SMALL_MODEL` variable. The plain `qwen3:4b` tag is the *thinking* variant: it ignores `think: false` and writes its reasoning into the answer (4,202 tokens for a trivial coding question), so the instruct build is used.
 - **Large model:** Gemini 3.5 Flash-Lite on the free tier (5 requests/minute, so calls are paced 12.5 s apart, with retries).
 - **Cost model (simulated):** the local model counts as **$0 cash** (electricity and hardware excluded). The large model is priced at list price, **$0.30 per 1M input and $2.50 per 1M output tokens** (output includes thinking tokens). No money was actually spent; the figures show what the same traffic would cost on a paid plan.
-- **Prompt wording matters a lot.** For math, asking the small model for "only the number" gave **0%** accuracy; "solve step by step, briefly, end with `Final answer: <number>`" gave **80.9%**. All benchmark prompts are therefore type-specific templates (`run_baseline.py`).
+- **Prompt wording matters.** Benchmark prompts are type-specific templates (`run_baseline.py`): for example, math asks the model to solve step by step and end with `Final answer: <number>`.
+
+**Router rules** (`router.py`, `tier: "auto"`; anything unrecognized goes to **large**, because a wrong "small" costs a wrong answer and a wrong "large" costs only money):
+
+| Rule | Goes to |
+|---|---|
+| Code markers; open-ended questions | large |
+| Multiple-choice shape | large (except the saver rule below) |
+| Digits plus a math word ("how many", "total", "cost", ...) | small |
+| Simple arithmetic; basic general-knowledge and definition questions | small |
+
+`ROUTER_MODE` selects how aggressive the router is (default `saver`):
+
+| Mode | Extra rules |
+|---|---|
+| `balanced` | none: only the rules above |
+| `saver` | short single-line questions with no risk words (why, how, explain, compare, years, ...) go to small; multiple-choice questions with no numbers or math words go to small |
 
 ---
 
@@ -109,8 +143,8 @@ flowchart TD
 | Open-ended | 23 | 24 |
 | **Total** | **89** | **91** |
 
-- **Tune** was used for every design decision; **test** only for final numbers. Where a choice was made after looking at tune-split mistakes, this is stated.
-- **Grading:** multiple choice by letter, math by last number, coding by unit tests, open-ended by an **LLM judge** (Gemini sees question, reference and candidate and answers CORRECT/INCORRECT at temperature 0; 8 verdicts spot-checked by hand).
+- **Grading:** multiple choice by letter, math by last number, coding by unit tests, open-ended by an **LLM judge** (Gemini sees question, reference and candidate and answers CORRECT/INCORRECT at temperature 0). Judge calls that returned nothing leave 4 test questions ungraded (87 remain).
+- **Extra sets:** 800 grade-school questions with answer keys (350 ARC-Easy, 300 GSM8K, 150 MMLU elementary maths; 60% dev / 40% test), a 100-question open-ended set (TruthfulQA questions not in the 180), and 56 hand-written simple questions.
 - **Router evaluation replays stored answers** offline (each question's recorded small and large answers plus the router's decision); it does not re-run questions through the gateway.
 - **Confidence intervals:** 95% bootstrap (5,000 resamples) over test questions.
 
@@ -120,14 +154,7 @@ flowchart TD
 
 ### Steps 1–5: foundations
 
-Gateway skeleton (FastAPI + local model) → 180-question eval set with tune/test split → baselines for both models → Gemini client in the gateway (pacing, retries on 429/5xx) → exact cache in Redis (1 h TTL). Baseline accuracy on the tune split (89 questions): small 51.7%, large 89.9%.
-
-| Category | n | Small | Large | Questions that need the large model |
-|---|---|---|---|---|
-| Coding | 18 | 39% | 94% | 10 |
-| Multiple choice | 23 | 48% | 100% | 12 |
-| Math | 25 | 88% | 96% | 2 |
-| Open-ended | 23 | 26% | 70% | 10 |
+Gateway skeleton (FastAPI + local model) → 180-question eval set with tune/test split → baselines for both models → Gemini client in the gateway (pacing, retries on 429/5xx) → exact cache in Redis (1 h TTL).
 
 ### Step 6: semantic cache
 
@@ -144,7 +171,7 @@ Gateway skeleton (FastAPI + local model) → 180-question eval set with tune/tes
 
 **6b. Redis vector index.** HNSW index (384 dimensions, cosine) over Redis hashes, filtered by tier. Two things found on the way: `FLUSHALL` also deletes the search index (so it is recreated on demand), and the Redis 8 client returns search results as a dictionary, not a list.
 
-**9d. Harder test: swapped details** (`entity_test.py`). The benchmark's "different questions" were mostly unrelated, which flatters the cache. 20 pairs that differ by one name, unit or detail gave **3/20 wrong hits**:
+**6c. Harder test: swapped details** (`entity_test.py`). The benchmark's "different questions" were mostly unrelated, which flatters the cache. 20 pairs that differ by one name, unit or detail gave **3/20 wrong hits**:
 
 | Pair | Similarity | Why it got through |
 |---|---|---|
@@ -154,7 +181,7 @@ Gateway skeleton (FastAPI + local model) → 180-question eval set with tune/tes
 
 Raising the threshold cannot fix this (the Celsius pair scores higher than many real paraphrases).
 
-**9e. The fix: two checks after the similarity search** (`semcache.py`):
+**6d. The fix: two checks after the similarity search** (`semcache.py`):
 
 - **Guard:** numbers *and* capitalized words must match; sentence-opening words are ignored (an early version blocked 11 of 14 real paraphrases by treating "What" after a colon as a name).
 - **Cross-encoder verification:** reads both questions together and judges whether they are duplicates; catches what a word list cannot (fell/built, gold/silver).
@@ -168,46 +195,25 @@ The checks are complementary (`verify_experiment.py`): guard alone let 5 swaps t
 
 The one failure was an **opposite-word swap** ("closest to the Sun" vs "farthest from the Sun"). The five missed paraphrases use very different vocabulary, probably below the 0.85 cutoff. This was documented, not tuned away: tuning against a set this small would overfit.
 
-**9f. Opposite-word guard and spelled-out numbers.** The closest/farthest failure led to a hand-written table of opposite word groups in `semcache.py`, and spelled-out numbers ("five") now count as digits. On 12 fresh swap pairs (`antonym_test.py`): **0/6** wrongly served where a rule exists, **1/6** where none does. The 6 covered pairs were written alongside the rules, so they show the rules work, not that the problem is solved. The cache benchmark was re-run for regressions: still 0/75, 16/16, 0/20. A set of 8 simple paraphrases was all served from the cache (8/8), but it is easier than the earlier set (15/20); the two numbers should not be compared.
+**6e. Opposite-word guard and spelled-out numbers.** The closest/farthest failure led to a hand-written table of opposite word groups in `semcache.py`, and spelled-out numbers ("five") now count as digits. On 12 fresh swap pairs (`antonym_test.py`): **0/6** wrongly served where a rule exists, **1/6** where none does. The 6 covered pairs were written alongside the rules, so they show the rules work, not that the problem is solved. The cache benchmark was re-run for regressions: still 0/75, 16/16, 0/20.
 
 ### Step 7: routing
 
-**7a. Baselines and ceiling** (`router_eval.py`, tune split). The *oracle* reads the answer key: small model when it is right, large when only that is right, small when both are wrong.
+**7a. Rule router** (`router.py`): the rules in [Models, routing modes and cost model](#models-routing-modes-and-cost-model). Routing always errs towards the large model.
 
-Always small: 51.7% at 0% sent to large. Random at the oracle's load: 66.3% at 38%. **Oracle: 89.9% at 38%.** Always large: 89.9% at 100%. A perfect router matches always-large while paying for 38% of questions, so there is room for routing; accuracy must be read together with how many questions go to the expensive model.
+**7b. Simple questions.** The first version sent "what is 5 times 3" and "what is the capital of France" to the large model, wasting money. Narrow rules now send simple arithmetic and basic general-knowledge questions to small: on 56 hand-written questions all 56 were routed to small and all 56 were answered correctly (`simple_check.py`).
 
-**7b. Rule router** (`router.py`, `tier: "auto"`): code markers → large; multiple-choice shape (option lines, `A.`, a printed list of choices) → large; digits plus a math word ("how many", "total", "cost", ...) → small; anything unrecognized → **large** (a wrong "small" costs a wrong answer, a wrong "large" costs only money). On the tune split (before the 7d fix) it scored 85.4% at 70% sent to large, vs 78.3% for random at the same load.
+**7c. Choosing the small model.** The benchmark exposed two things: answer length and thinking mode matter as much as parameter count. The thinking variant of Qwen3-4B ignored `think: false`; the instruct build is fast and short, and reached 85% on coding, 91% on math and 64% on general-knowledge MCQ on the test split.
 
-**7c. Learned router (negative result).** Goal: close the gap to the oracle by *learning* when the small model fails. All results are cross-validated **AUC within each question type** (0.5 = coin flip; pooled AUC is misleading because it mostly measures "math is easier than MMLU").
+**7d. Grade-school test (800 questions, answer keys)** (`build_set.py`, `run_set.py`, `route_eval.py`). The small model scored 94% on school-science MCQ, 85% on word problems and 69% on elementary-math MCQ, with dev and test within a few points of each other. The router sends the first two to small and the third to large; questions it sends to small are answered correctly 90% of the time on both splits.
 
-| Sub-step | What was done | Result |
-|---|---|---|
-| 7c-1 | 450 new MMLU/GSM8K questions labeled by whether the small model was right (`collect_train.py`) | Small model correct: MMLU 53.3%, GSM8K 72.0% |
-| 7c-2 | Predict failure from the question's sentence embedding (`train_router.py`) | AUC **0.54–0.55**; more complex models overfit |
-| A | Stronger regularization, hand-made features (`train_router2.py`) | **0.48–0.55**: not a tuning mistake |
-| B | Small model's own confidence via Ollama logprobs (`collect_conf.py`, `conf_curve.py`) | Single signals AUC 0.56–0.67. Even its **most confident 20%** of answers were right only 67% (MMLU) and 80% (GSM8K) of the time, vs ~95–100% for the large model |
-| Learning curves | Fewer features / more data (`learning_curve.py`, `collect_more.py`, `learning_curve2.py`) | PCA-16 slightly better; with 1,950 questions best AUC **0.651**, **flattening** (720 → 1,550 training questions added only 0.015) |
+**7e. A rule that did not survive.** Sending every number-free multiple-choice question to small looked good on the grade-school set (easy questions) but lost 8 points on the harder general-knowledge MCQ in the main benchmark: university-level MMLU questions have no digits either, and the router cannot see difficulty. The rule is now only in `saver` mode. Finding it required making the benchmark build the same multi-line prompt the gateway sees; before that fix the benchmark never exercised the rule.
 
-**Conclusion.** Sentence embeddings capture what a question is *about*, not how hard it is for this model, and a 1.7B model is often confidently wrong, so neither the text nor the confidence predicts its mistakes well. At AUC ≈ 0.65 a learned router would beat a random one by about 2 accuracy points inside a category, which does not justify the extra complexity (the small model must answer first, plus a classifier to maintain). The rule router, which exploits the one predictable thing (grade-school math suits the small model, most other types do not), stays. This does **not** show learned routers fail in general: one small model, two question types and about 2,000 examples were tested.
-
-**7d. Tighten the rule router.** Two multiple-choice questions had gone to the small model because they contained numbers and words like "total". The multiple-choice shape check now sends every multiple-choice question in the eval set to large. (Rules were tuned after looking at tune-split mistakes, so the tune score is slightly optimistic; the test numbers are clean.)
+**7f. Open-ended questions** (`build_open_set.py`, `run_open_eval.py`). On the 20 open-ended test questions the small model looked better than the large one (60% vs 50%), so a 100-question set was built. On 96 judged pairs large won 72% to 56%. The earlier result was small-sample noise, and open-ended questions stay on the large model.
 
 ### Step 8: observability
 
-Prometheus metrics in the gateway, scraped every 5 s, with a Grafana dashboard. A scripted 19-request demo (`traffic.py`: math and general questions, each asked, reworded and repeated) gave a 63% hit rate, hits near 0.001–0.05 s and misses 0.3–8 s. A bug found on the way: Prometheus `increase()` ignores the first count of a *new* label combination, so totals read 13 instead of 19; creating every label combination at zero on startup fixed it (totals then matched exactly). The latency histogram has coarse buckets, so tail percentiles are approximate (one 34.7 s Gemini retry on the free tier appeared as p95 ≈ 50 s).
-
-### Step 9: final routing tests (test split)
-
-9a judged the 24 open-ended test answers per model (`judge.py <small|large> test`); 9b is `final_benchmark.py` with bootstrap CIs (results in [Key results](#key-results)); 9c is `bench_cache_test.py`; 9d–9f are in Step 6.
-
-| Category | n | Small | Large | Rule router |
-|---|---|---|---|---|
-| Coding | 20 | 55% | 95% | 95% |
-| Multiple choice | 25 | 52% | 92% | 92% |
-| Math | 22 | 73% | 95% | 77% |
-| Open-ended | 24 | 33% | 54% | 54% |
-
-All of the router's cost saving *and* all of its accuracy loss come from math, the only category it sends to the small model. Math answers are long step-by-step text, so a third of the questions produce 35% of the cost. The small model scored 88% on tune math but 73% on test math, typical regression on a small sample.
+Prometheus metrics in the gateway, scraped every 5 s, with a Grafana dashboard. A scripted 19-request demo (`traffic.py`: math and general questions, each asked, reworded and repeated) gave a 63% hit rate, with hits near 0.001–0.05 s and misses far slower. A bug found on the way: Prometheus `increase()` ignores the first count of a *new* label combination, so totals read 13 instead of 19; creating every label combination at zero on startup fixed it (totals then matched exactly). The latency histogram has coarse buckets, so tail percentiles are approximate.
 
 ---
 
@@ -218,15 +224,17 @@ All of the router's cost saving *and* all of its accuracy loss come from math, t
 | 1 | Similarity threshold study | `analyze_threshold.py` | all | 0.85 chosen; number-change problem found |
 | 2 | Cache benchmark (3 phases) | `bench_cache.py` | tune | 0/75, 14/14, 0/20 |
 | 3 | Swapped-detail pairs | `entity_test.py` | dev | 3/20 wrong before the fix; 0/20 after |
-| 4 | Guard vs cross-encoder | `verify_experiment.py`, `why_missed.py` | dev | Together: 0/20 swaps, 92.9% paraphrases kept |
+| 4 | Guard vs cross-encoder | `verify_experiment.py`, `pairs_dev.py` | dev | Together: 0/20 swaps, 92.9% paraphrases kept |
 | 5 | Cache benchmark, final filters | `bench_cache_test.py` | **test** | 0/75, 16/16, 0/20 |
 | 6 | Fresh adversarial pairs | `fresh_test.py` | fresh | 15/20 hits, 1/20 wrong |
-| 7 | Baselines per category | `run_baseline.py`, `grade.py`, `judge.py`, `overlap.py` | tune + test | tables above |
-| 8 | Router ceiling and baselines | `router_eval.py`, `router_score.py` | tune | oracle 89.9% at 38%; rule 85.4% at 70% |
-| 9 | Learned router: embeddings, confidence, learning curves (450 → 1,950 questions) | `train_router*.py`, `collect_*.py`, `conf_curve.py`, `learning_curve*.py` | cross-val | AUC 0.48–0.67, best 0.651 and flattening |
-| 10 | **Final routing benchmark** | `final_benchmark.py` | **test** | rule 79.1% at −35% cost |
-| 11 | Dashboard demo | `traffic.py` + Grafana | demo | 63% hit rate, counts reconcile |
-| 12 | Opposite-word guard | `antonym_test.py` | fresh | 0/6 covered, 1/6 not covered wrongly served; 8/8 paraphrases hit |
+| 7 | Opposite-word guard | `antonym_test.py` | fresh | 0/6 covered, 1/6 not covered wrongly served; 8/8 paraphrases hit |
+| 8 | Baselines per category | `run_baseline.py`, `grade.py`, `judge.py` | tune + test | tables above |
+| 9 | **Final routing benchmark** | `final_benchmark.py` | **test** | `balanced` 83.9% at −36% cost; `saver` 86.2% at −45% |
+| 10 | Simple questions | `simple_check.py` | hand-written | 56/56 routed small, 56/56 correct |
+| 11 | Grade-school set (800) | `build_set.py`, `run_set.py`, `route_eval.py` | dev + test | 90% on questions sent to small |
+| 12 | Open-ended, small vs large (100) | `build_open_set.py`, `run_open_eval.py` | separate | large 72%, small 56% |
+| 13 | Dashboard demo | `traffic.py` + Grafana | demo | 63% hit rate, counts reconcile |
+| 14 | Unit and API tests | `pytest` | none | 79 pass in CI |
 
 ---
 
@@ -242,13 +250,13 @@ One command starts the gateway, Redis (with vector search), Prometheus and Grafa
 git clone https://github.com/Rishitha7272/SmartRoute.git
 cd SmartRoute
 
-ollama pull qwen3:1.7b                              # keep Ollama running
+ollama pull qwen3:4b-instruct                       # keep Ollama running
 printf 'GEMINI_API_KEY=your-key-here\n' > .env      # never commit this file
 
 docker compose up --build
 ```
 
-The first build takes several minutes (PyTorch and both embedding models are baked into the image); later starts take seconds. `docker compose up -d` runs it in the background, `docker compose down` stops it.
+The first build takes several minutes (PyTorch and both embedding models are baked into the image); later starts take seconds. `docker compose up -d` runs it in the background, `docker compose down` stops it. Optional settings in `.env`: `SMALL_MODEL` (default `qwen3:4b-instruct`) and `ROUTER_MODE` (`saver` or `balanced`).
 
 | Service | URL |
 |---|---|
@@ -265,8 +273,8 @@ ask() { curl -s localhost:3000/chat -H 'content-type: application/json' -d "{\"p
 
 ask "Why is the sky blue?"        # cache: miss, route: large
 ask "Why is the sky blue?"        # cache: hit
-ask "A shop sells 12 pencils at 5 rupees each. What is the total cost?"   # route: small
-ask "A shop sells 13 pencils at 5 rupees each. What is the total cost?"   # cache: miss (one number changed)
+ask "What is 15% of 240?"         # route: small
+ask "What is 15% of 250?"         # cache: miss (one number changed)
 ```
 
 `tier` is `auto` (router decides), `small` or `large`. Read `route` (which model), `cache` (`miss`, `hit`, `semantic_hit`), `similarity` and `matched_prompt` (on semantic hits), `latency_s`, `cost_usd` and `saved_cost_usd`. Then run `python3 traffic.py` (19 scripted requests) and watch the dashboard fill in. Reset the cache with `docker compose exec redis redis-cli FLUSHALL`.
@@ -295,7 +303,7 @@ Needs Python 3.11, Ollama, Redis **8 or newer** (it includes the query engine) a
 
 ## Tests and CI
 
-`python -m pytest -q` runs 42 unit and API tests with no Redis, models or API keys (in-memory fakes): router rules, the cache guard (numbers, names, units, opposite words), exact-cache and routing behavior of `/chat`, and the OpenAI-compatible endpoint. GitHub Actions runs them on every push.
+`python -m pytest -q` runs 79 unit and API tests with no Redis, models or API keys (in-memory fakes): router rules and modes, the cache guard (numbers, names, units, opposite words), exact-cache and routing behavior of `/chat`, and the OpenAI-compatible endpoint. GitHub Actions runs them on every push.
 
 ## Repository layout
 
@@ -304,19 +312,20 @@ main.py             gateway (FastAPI): request flow, Prometheus metrics, OpenAI-
 large.py            Gemini client with pacing and retries
 cache.py            exact-match cache (Redis)
 semcache.py         semantic cache: vector index, guard, cross-encoder verification
-router.py           rule router
+router.py           rule router (balanced / saver modes)
+static/             web interface served by the gateway
 Dockerfile, docker-compose.yml   gateway + Redis 8 + Prometheus + Grafana
 monitoring/, tests/, .github/workflows/   Prometheus and Grafana config; pytest suite; CI
 files/eval_final.jsonl           the 180-question benchmark
-run_baseline.py grade.py judge.py overlap.py                  baselines, grading, LLM judge
-router_eval.py router_score.py final_benchmark.py             routing evaluation
+run_baseline.py grade.py judge.py final_benchmark.py         baselines, grading, LLM judge, routing benchmark
+build_set.py run_set.py route_eval.py simple_check.py        grade-school set, router check, simple questions
+build_open_set.py run_open_eval.py                           open-ended small-vs-large test
 bench_cache*.py entity_test.py fresh_test.py antonym_test.py  cache tests
-verify_experiment.py why_missed.py pairs_dev.py               cache verification experiments
-collect_*.py experiments/        learned-router data collection and experiments (negative results)
+verify_experiment.py pairs_dev.py analyze_threshold.py        cache verification experiments
 traffic.py          demo traffic for the dashboard
 ```
 
-Large result files (`files/preds_*`, `graded_*`, `judged_*`, `train*`) are not committed because they take model quota or hours to regenerate; the scripts recreate them.
+Large result files (`files/preds_*`, `graded_*`, `judged_*`) are committed for the main benchmark; the others can be regenerated with the scripts.
 
 ## Reproducing the results
 
@@ -325,31 +334,38 @@ Run scripts from the repository root with the gateway on port 3000 (without Dock
 ```bash
 python3 run_baseline.py small && python3 run_baseline.py large   # answers for all 180 questions
 python3 grade.py small && python3 grade.py large                 # auto-grade MCQ, math, code
-python3 judge.py small tune && python3 judge.py large tune       # open-ended, tune split
 python3 judge.py small test && python3 judge.py large test       # open-ended, test split
-python3 final_benchmark.py                                       # routing results (test split)
+ROUTER_MODE=balanced python3 final_benchmark.py                  # routing results (test split)
+ROUTER_MODE=saver python3 final_benchmark.py
+
+pip install datasets
+python3 build_set.py && python3 run_set.py && python3 route_eval.py   # 800 grade-school questions
+python3 simple_check.py                                               # 56 simple questions
+python3 build_open_set.py && python3 run_open_eval.py                 # open-ended small vs large
 
 redis-cli FLUSHALL && python3 bench_cache_test.py                # cache benchmark (test split)
 redis-cli FLUSHALL && python3 fresh_test.py                      # fresh adversarial pairs
 ```
 
-Large-model runs use the Gemini free tier (500 requests/day) and are resumable.
+Large-model runs use the Gemini free tier and are resumable.
 
 ---
 
 ## Limitations
 
-- **Small test set.** 91 questions from public benchmarks, not real traffic. The rule router beats random routing by 2.7 points, but the 95% interval (−3.3 to +9.9) includes zero.
+- **Small test sets.** The main benchmark has 87 judged test questions (20–25 per category) from public benchmarks, not real traffic. The router's gain over random routing is within noise for `balanced`, and `saver`'s accuracy gain over always-large is not reliable.
+- **The grade-school results use easy public datasets;** real questions may be harder, and the router decides from the question text alone, so it cannot tell a hard question from an easy one (this is why the number-free multiple-choice rule is saver-only).
 - **Routing was replayed offline** from stored answers, not run end to end through the live gateway.
-- **The cache guard is hand-written.** It checks numbers, names, units and a list of opposite words. Opposite pairs outside that list still get through (1 of 6 in the last fresh test), and negation is not handled. Zero failures in 20 to 75 pairs is not a zero failure rate.
-- **Open-ended answers are graded by Gemini,** the same model family that produces the large model's answers, so those scores may be biased. Only 8 verdicts were checked by hand.
+- **The cache guard is hand-written.** It checks numbers, names, units and a list of opposite words. Opposite pairs outside that list still get through (1 of 6 in the last fresh test), and negation is not handled.
+- **Open-ended answers are graded by Gemini,** the same model family that produces the large model's answers, so those scores may be biased (the large model still won). Some judge calls returned nothing and were excluded.
 - **Costs and latency are estimates from one laptop:** list prices applied to free-tier usage, and dashboard numbers from scripted traffic.
 - **Prototype scope.** Single node, no authentication. The OpenAI-compatible endpoint covers chat completions only (streaming arrives as one chunk, client system messages are ignored). The small model runs through Ollama on the host, outside Docker.
 
 ## Future work
 
-- A web interface with the embedded dashboard, and Ollama inside the compose stack.
+- Polish the web interface with the embedded dashboard, and run Ollama inside the compose stack.
 - A larger benchmark (300+ questions, ideally real traffic), and an end-to-end run of the routed system through the live gateway.
+- Try agreement-based escalation: ask the small model several times and send the question to large only when the answers disagree.
+- Retest a learned router (predicting small-model failure) with the 4B model, and try an 8B small model.
 - Replace the opposite-word list with a contradiction (NLI) check, and handle negation.
-- Repeat the router experiments with a stronger local model (4–8B), with a setup that keeps its answers short.
 - Validate the LLM judge against a second judge model or human labels; real token streaming.
