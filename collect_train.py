@@ -13,7 +13,7 @@ banned = {json.loads(l)["question"].strip() for l in open("files/eval_final.json
 
 def ask_small(prompt):
     d = requests.post(OLLAMA, json={
-        "model": "qwen3:1.7b", "prompt": prompt, "system": SYSTEM, "stream": False,
+        "model": "qwen3:4b-instruct", "prompt": prompt, "system": SYSTEM, "stream": False,
         "think": False, "options": {"temperature": 0, "num_predict": 400}}, timeout=300).json()
     if "error" in d:
         raise RuntimeError(d["error"])

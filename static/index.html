@@ -808,18 +808,20 @@
 
     /* Help Modal Dialog */
     dialog {
-      max-inline-size: 560px;
+      max-inline-size: 640px;
       inline-size: calc(100% - 2rem);
+      max-block-size: 85dvb;
+      overflow-y: auto;
       background: var(--bg-elevated);
       color: var(--text);
       border: 1px solid var(--border-strong);
       border-radius: 14px;
       padding: 1.5rem;
-      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72);
     }
 
     dialog::backdrop {
-      background: rgba(0, 0, 0, 0.72);
+      background: rgba(0, 0, 0, 0.75);
       backdrop-filter: blur(4px);
     }
 
@@ -828,7 +830,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 1rem;
-      margin-block-end: 0.85rem;
+      margin-block-end: 1rem;
     }
 
     .dialog-header h2 {
@@ -836,10 +838,19 @@
       font-size: 1.2rem;
     }
 
+    .dialog-body h3 {
+      margin: 1rem 0 0.4rem;
+      font-size: 0.92rem;
+      font-weight: 650;
+      color: var(--gold);
+      letter-spacing: 0.02em;
+    }
+
     .dialog-body p,
     .dialog-body li {
-      font-size: 0.92rem;
+      font-size: 0.88rem;
       color: var(--text-muted);
+      margin-block: 0.35rem;
     }
 
     .dialog-body strong {
@@ -847,10 +858,44 @@
     }
 
     .dialog-body ul {
-      padding-inline-start: 1.25rem;
+      padding-inline-start: 1.2rem;
+      margin-block: 0.35rem;
       display: flex;
       flex-direction: column;
-      gap: 0.4rem;
+      gap: 0.3rem;
+    }
+
+    .help-table {
+      inline-size: 100%;
+      border-collapse: collapse;
+      margin-block: 0.5rem;
+      font-size: 0.84rem;
+    }
+
+    .help-table caption {
+      text-align: start;
+      font-size: 0.78rem;
+      color: var(--text-muted);
+      margin-block-end: 0.35rem;
+    }
+
+    .help-table th,
+    .help-table td {
+      text-align: start;
+      padding: 0.4rem 0.55rem;
+      border-block-end: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+
+    .help-table th {
+      color: var(--text);
+      font-weight: 600;
+      background: var(--bg-card);
+    }
+
+    .help-table code {
+      color: var(--gold);
+      font-size: 0.8125rem;
     }
   </style>
 </head>
@@ -918,14 +963,14 @@
             <label for="tier">Tier</label>
             <select id="tier" name="tier">
               <option value="auto" selected>auto (rule router)</option>
-              <option value="small">small (Qwen3-1.7B)</option>
+              <option value="small">small (Qwen3-4B)</option>
               <option value="large">large (Gemini 3.5 Flash-Lite)</option>
             </select>
           </div>
 
           <div class="btn-row">
-            <button type="button" id="demo-btn" class="btn-secondary">Run demo</button>
-            <button type="submit" id="send-btn" class="btn-primary">Send</button>
+            <button type="button" id="demo-btn" class="btn-secondary btn-edge-glow">Run demo</button>
+            <button type="submit" id="send-btn" class="btn-primary magnetic-btn">Send</button>
           </div>
         </div>
 
@@ -1052,20 +1097,70 @@
   <dialog id="help-dialog" aria-labelledby="help-dialog-title">
     <div class="dialog-header">
       <h2 id="help-dialog-title">How SmartRoute Works</h2>
-      <button type="button" id="close-help-btn" class="btn-ghost" aria-label="Close help">Close</button>
+      <button type="button" id="close-help-btn" class="btn-ghost btn-edge-glow" aria-label="Close help">Close</button>
     </div>
     <div class="dialog-body">
       <p>
-        <strong>SmartRoute</strong> sits between your app and language models to cut latency and API cost using three stages:
+        <strong>SmartRoute</strong> is a cost-aware LLM gateway that sits between your app and language models to cut latency and API spend in three stages:
       </p>
       <ul>
-        <li><strong>Tier routing (<code>auto</code>):</strong> sends grade-school math to the local <code>small</code> model (Qwen3-1.7B via Ollama) and coding, multiple-choice, or open-ended prompts to the <code>large</code> model (Gemini 3.5 Flash-Lite).</li>
-        <li><strong>Exact cache (<code>hit</code>):</strong> SHA-256 lookup in Redis for identical prompts.</li>
-        <li><strong>Semantic cache (<code>semantic_hit</code>):</strong> Redis HNSW vector search (&ge; 0.85 similarity) + number/entity/antonym guard + cross-encoder verification.</li>
+        <li><strong>1. Rule Router (<code>auto</code>):</strong> sends grade-school math to the local <code>small</code> model (Qwen3-4B via Ollama) and coding, multiple-choice, or open-ended prompts to the <code>large</code> model (Gemini 3.5 Flash-Lite).</li>
+        <li><strong>2. Exact Cache (<code>hit</code>):</strong> SHA-256 lookup in Redis for identical prompts.</li>
+        <li><strong>3. Semantic Cache (<code>semantic_hit</code>):</strong> Redis HNSW vector search (&ge; 0.85 cosine similarity) + number/entity/antonym guard + cross-encoder duplicate verification.</li>
       </ul>
-      <p>
-        <strong>Quick 1-minute test:</strong> Click <em>General (miss &rarr; hit)</em> and press <strong>Send</strong> twice to see <code>miss</code> then <code>hit</code>, then click <em>Paraphrase (semantic_hit)</em> to see a verified semantic cache hit.
-      </p>
+
+      <h3>Why It Is Better</h3>
+      <ul>
+        <li><strong>35% lower cost</strong> than always calling the large model on the 91-question test split.</li>
+        <li><strong>0.12 s median cache hit</strong> vs <strong>0.83 s</strong> for a live model call.</li>
+        <li><strong>Safe semantic reuse:</strong> <strong>0 / 75</strong> wrong hits on different test questions and <strong>16 / 16</strong> paraphrases matched correctly, while blocking one-number math swaps (<strong>0 / 20</strong>).</li>
+      </ul>
+
+      <h3>Architecture &amp; Ports</h3>
+      <table class="help-table">
+        <caption>Services wired in Docker Compose</caption>
+        <thead>
+          <tr>
+            <th scope="col">Port</th>
+            <th scope="col">Service</th>
+            <th scope="col">Role</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>3000</code></td>
+            <td>FastAPI Gateway</td>
+            <td>Serves this UI (<code>GET /</code>), <code>POST /chat</code>, and <code>/metrics</code></td>
+          </tr>
+          <tr>
+            <td><code>3001</code></td>
+            <td>Grafana</td>
+            <td>Live dashboard panels embedded below</td>
+          </tr>
+          <tr>
+            <td><code>9090</code></td>
+            <td>Prometheus</td>
+            <td>Scrapes gateway metrics every 5 s (internal)</td>
+          </tr>
+          <tr>
+            <td><code>6379</code></td>
+            <td>Redis 8</td>
+            <td>Exact-match &amp; HNSW vector semantic cache</td>
+          </tr>
+          <tr>
+            <td><code>11434</code></td>
+            <td>Ollama (host)</td>
+            <td>Runs local <code>qwen3:4b</code> for small-tier prompts</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>What to Expect</h3>
+      <ul>
+        <li><strong>Free-tier pacing:</strong> uncached <code>large</code> calls are paced ~12.5 s apart (5 req/min), so first-time general prompts take several seconds.</li>
+        <li><strong>Quick 1-minute test:</strong> click <em>General (miss &rarr; hit)</em> twice to see <code>miss</code> then <code>hit</code>, then try <em>Paraphrase (semantic_hit)</em> or click <strong>Run demo</strong>.</li>
+        <li><strong>Graceful errors:</strong> if Ollama is stopped, uncached small calls show a readable error banner while cached prompts keep working.</li>
+      </ul>
     </div>
   </dialog>
 
@@ -1383,7 +1478,7 @@
       if (!el) return;
       const phrases = [
         "Cost-aware LLM gateway with exact & semantic caching.",
-        "Routes math to Qwen3-1.7B and complex prompts to Gemini 3.5 Flash-Lite.",
+        "Routes math to Qwen3-4B and complex prompts to Gemini 3.5 Flash-Lite.",
         "35% lower cost with verified Redis vector caching and live Grafana metrics."
       ];
 

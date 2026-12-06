@@ -1,4 +1,5 @@
 import os
+SMALL_MODEL = os.getenv("SMALL_MODEL", "qwen3:4b-instruct")
 import time
 import requests
 from fastapi import FastAPI
@@ -61,7 +62,7 @@ class Query(BaseModel):
 def ask_small(prompt):
     start = time.time()
     payload = {
-        "model": "qwen3:1.7b",
+        "model": SMALL_MODEL,
         "prompt": prompt,
         "system": SYSTEM,
         "stream": False,
@@ -73,7 +74,7 @@ def ask_small(prompt):
         raise RuntimeError(d["error"])
     return {
         "answer": d["response"],
-        "model": "qwen3:1.7b",
+        "model": SMALL_MODEL,
         "tokens_in": d.get("prompt_eval_count", 0),
         "tokens_out": d.get("eval_count", 0),
         "finish_reason": d.get("done_reason"),

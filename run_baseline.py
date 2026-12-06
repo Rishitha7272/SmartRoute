@@ -27,7 +27,7 @@ def build_prompt(r):
 def ask_small(prompt):
     start = time.time()
     payload = {
-        "model": "qwen3:1.7b",
+        "model": "qwen3:4b-instruct",
         "prompt": prompt,
         "system": SYSTEM,
         "stream": False,
@@ -39,7 +39,7 @@ def ask_small(prompt):
         raise RuntimeError(d["error"])
     return {
         "answer": d["response"],
-        "model": "qwen3:1.7b",
+        "model": "qwen3:4b-instruct",
         "tokens_in": d.get("prompt_eval_count", 0),
         "tokens_out": d.get("eval_count", 0),
         "tokens_thinking": 0,

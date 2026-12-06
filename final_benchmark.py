@@ -16,7 +16,13 @@ ev = {r["id"]: r for r in read("files/eval_final.jsonl")}
 
 def text_of(r):
     ch = r.get("choices")
-    return r["question"] + ("\n" + str(ch) if ch else "")
+    if isinstance(ch, dict):
+        s = "\n".join(f"{k}. {v}" for k, v in ch.items())
+    elif isinstance(ch, list):
+        s = "\n".join(f"{chr(65 + i)}. {c}" for i, c in enumerate(ch))
+    else:
+        s = str(ch) if ch else ""
+    return r["question"] + ("\n" + s if s else "")
 
 
 def load(which):

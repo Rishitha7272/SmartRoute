@@ -19,7 +19,7 @@ def prompt_of(r):
 
 def ask(prompt):
     d = requests.post(OLLAMA, json={
-        "model": "qwen3:1.7b", "prompt": prompt, "system": SYSTEM, "stream": False,
+        "model": "qwen3:4b-instruct", "prompt": prompt, "system": SYSTEM, "stream": False,
         "think": False, "logprobs": True, "top_logprobs": 2,
         "options": {"temperature": 0, "num_predict": 400}}, timeout=300).json()
     if "error" in d:
